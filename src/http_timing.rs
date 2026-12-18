@@ -32,6 +32,15 @@ pub async fn with_send_timing_hook<F: Future>(hook: Option<SendTimingHook>, fut:
     CURRENT_SEND_TIMING_HOOK.scope(hook, fut).await
 }
 
+/// 取出当前任务挂着的发送耗时回调。
+///
+/// tokio::spawn 不会继承 task-local，平台客户端如果为了多入口扇出再 spawn
+/// 子任务，需要先取出回调、在子任务里重新 with_send_timing_hook；否则
+/// body 打点会静默丢失，只能退化成整个 send_tx 的兜底耗时。
+pub fn current_send_timing_hook() -> Option<SendTimingHook> {
+    CURRENT_SEND_TIMING_HOOK.try_with(|hook| hook.clone()).ok().flatten()
+}
+
 /// 把一次发送耗时上报给当前 task-local 回调（没有回调就是空操作）。
 pub fn report_send_elapsed(elapsed: Duration) {
     let _ = CURRENT_SEND_TIMING_HOOK.try_with(|hook| {

@@ -398,6 +398,11 @@ impl crate::platform_clients::SendTx for Astralane {
             let req_bytes = serde_json::to_vec(&req_json).map_err(|e| format!("serde_json error: {e}"))?;
             // 并发打到所有入口：**同一份 tx_base64**（同一签名）。
             // 只要有一个入口 2xx 就算发出去了；全失败才返回错误。
+            //
+            // ⚠️ 这里用 JoinSet::spawn 起子任务，而 task-local 不会跨 tokio::spawn
+            // 继承。必须把 send 计时回调显式带进去，否则每个入口的 HTTP body
+            // 打点都会丢失，trace 只能记成「等所有入口都响应完」的 fallback 耗时。
+            let timing_hook = crate::http_timing::current_send_timing_hook();
             let mut set = tokio::task::JoinSet::new();
             for endpoint in &self.endpoints {
                 let client = self.http_client.clone();
@@ -405,15 +410,16 @@ impl crate::platform_clients::SendTx for Astralane {
                 let key = self.auth_token.clone();
                 let body = req_bytes.clone();
                 let label = endpoint.clone();
+                let hook = timing_hook.clone();
                 set.spawn(async move {
                     let start = std::time::Instant::now();
-                    let res = client
+                    let send_fut = client
                         .post(&url)
                         .header("Content-Type", "application/json")
                         .header("api-key", key.as_str())
                         .body(crate::http_timing::tracked_body("astralane send: ", start, body))
-                        .send()
-                        .await;
+                        .send();
+                    let res = crate::http_timing::with_send_timing_hook(hook, send_fut).await;
                     match res {
                         Ok(resp) => {
                             let status = resp.status();
