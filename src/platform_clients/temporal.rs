@@ -27,7 +27,6 @@ use rand::seq::IndexedRandom;
 use reqwest::Client;
 use serde_json::json;
 use std::sync::Arc;
-use utils::log_time;
 
 use solana_sdk::{pubkey, pubkey::Pubkey};
 
@@ -211,6 +210,8 @@ impl Temporal {
 
     /// 发一个已编码的 batch body。成功是 **200 + 空 body**。
     async fn send_batch_raw(&self, body: Vec<u8>) -> Result<(), String> {
+        let start = std::time::Instant::now();
+        let body = crate::http_timing::tracked_body("temporal send: ", start, body);
         let res = self
             .http_client
             .post(self.batch_url())
@@ -243,7 +244,7 @@ impl Temporal {
 impl crate::platform_clients::SendTx for Temporal {
     /// 优先走 Batch Send（文档说它对单笔也是最快）；非 2xx 则回落一次 JSON-RPC。
     async fn send_tx(&self, tx: &VersionedTransaction) -> Result<(), String> {
-        log_time!("temporal send: ", {
+        {
             if !Self::force_json_rpc() {
                 match self.try_batch_send(tx).await {
                     Ok(()) => {
@@ -257,23 +258,23 @@ impl crate::platform_clients::SendTx for Temporal {
                 }
             }
             self.send_json_rpc(tx).await
-        })
+        }
     }
 }
 
 impl Temporal {
     /// 老路径：JSON-RPC `sendTransaction` + base64（会带落块签名，便于兼容排查）。
     async fn send_json_rpc(&self, tx: &VersionedTransaction) -> Result<(), String> {
+        let start = std::time::Instant::now();
         let tx_base64 = tx.to_base64().map_err(|e| e.to_string())?;
         let mut url = String::with_capacity(self.endpoint.len() + self.token.len() + 20);
         url.push_str(&self.endpoint);
         url.push_str("?c=");
         url.push_str(&self.token);
-        let res = self
-            .http_client
-            .post(&url)
-            .header("Content-Type", "application/json")
-            .json(&json! ({
+        let body = crate::http_timing::tracked_json_body(
+            "temporal send: ",
+            start,
+            &json! ({
                 "jsonrpc": "2.0",
                 "id": 1,
                 "method": "sendTransaction",
@@ -284,7 +285,13 @@ impl Temporal {
                         "skipPreflight": true,
                     }
                 ],
-            }))
+            }),
+        )?;
+        let res = self
+            .http_client
+            .post(&url)
+            .header("Content-Type", "application/json")
+            .body(body)
             .send()
             .await;
         let response = match res {

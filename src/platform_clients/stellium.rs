@@ -9,7 +9,6 @@ use rand::seq::IndexedRandom;
 use reqwest::Client;
 use serde_json::json;
 use std::sync::Arc;
-use utils::log_time;
 
 use solana_sdk::{pubkey, pubkey::Pubkey};
 
@@ -103,7 +102,8 @@ impl Stellium {
 #[async_trait::async_trait]
 impl crate::platform_clients::SendTx for Stellium {
     async fn send_tx(&self, tx: &VersionedTransaction) -> Result<(), String> {
-        log_time!("stellium send: ", {
+        {
+            let start = std::time::Instant::now();
             let tx_base64 = tx.to_base64().map_err(|e| e.to_string())?;
             // URL 格式：https://STELLIUM_ENDPOINT/$APIKEY
             let url = format!("{}/{}", self.endpoint, self.api_key);
@@ -115,11 +115,10 @@ impl crate::platform_clients::SendTx for Stellium {
                 .as_nanos()
                 .to_string();
 
-            let res = self
-                .http_client
-                .post(&url)
-                .header("Content-Type", "application/json")
-                .json(&json!({
+            let body = crate::http_timing::tracked_json_body(
+                "stellium send: ",
+                start,
+                &json!({
                     "jsonrpc": "2.0",
                     "id": request_id,
                     "method": "sendTransaction",
@@ -127,7 +126,13 @@ impl crate::platform_clients::SendTx for Stellium {
                         tx_base64,
                         { "encoding": "base64" }
                     ]
-                }))
+                }),
+            )?;
+            let res = self
+                .http_client
+                .post(&url)
+                .header("Content-Type", "application/json")
+                .body(body)
                 .send()
                 .await;
 
@@ -162,7 +167,7 @@ impl crate::platform_clients::SendTx for Stellium {
             } else {
                 Err("Invalid response format from Stellium".to_string())
             }
-        })
+        }
     }
 }
 

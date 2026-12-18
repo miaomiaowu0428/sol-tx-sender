@@ -9,10 +9,9 @@ use rand::seq::IndexedRandom;
 use reqwest::Client;
 use serde_json::json;
 use std::sync::Arc;
-use utils::log_time;
 
-use solana_sdk::{pubkey, pubkey::Pubkey};
 use solana_sdk::signature::Signature;
+use solana_sdk::{pubkey, pubkey::Pubkey};
 
 use crate::constants::{HTTP_CLIENT, REGION};
 use crate::platform_clients::{PlatformName, Region, TxExt};
@@ -121,14 +120,13 @@ impl HeliusMax {
 #[async_trait::async_trait]
 impl crate::platform_clients::SendTx for HeliusMax {
     async fn send_tx(&self, tx: &VersionedTransaction) -> Result<(), String> {
-        log_time!("helius(max) send: ", {
+        {
+            let start = std::time::Instant::now();
             let tx_base64 = tx.to_base64().map_err(|e| e.to_string())?;
-            let res = self
-                .http_client
-                .post(&self.endpoint)
-                .header("Content-Type", "application/json")
-                .header("api-key", self.auth_token.as_str())
-                .json(&json!({
+            let body = crate::http_timing::tracked_json_body(
+                "helius(max) send: ",
+                start,
+                &json!({
                     "id": 1,
                     "jsonrpc": "2.0",
                     "method": "sendTransaction",
@@ -140,7 +138,14 @@ impl crate::platform_clients::SendTx for HeliusMax {
                             "maxRetries": 0,
                         }
                     ],
-                }))
+                }),
+            )?;
+            let res = self
+                .http_client
+                .post(&self.endpoint)
+                .header("Content-Type", "application/json")
+                .header("api-key", self.auth_token.as_str())
+                .body(body)
                 .send()
                 .await;
             let response = match res {
@@ -155,7 +160,7 @@ impl crate::platform_clients::SendTx for HeliusMax {
             };
             info!("helius(max): {}", response);
             Ok(())
-        })
+        }
     }
 }
 
@@ -191,12 +196,10 @@ impl crate::platform_clients::SendBundle for HeliusMax {
     /// （由 `BundleBuilder::append` 的 tip / cu 参数控制）。追踪按交易签名，不用 bundle id。
     async fn send_bundle(&self, txs: &[VersionedTransaction]) -> Result<Vec<Signature>, String> {
         if txs.is_empty() || txs.len() > 4 {
-            return Err(format!(
-                "HeliusMax sendBundle requires 1-4 transactions, got {}",
-                txs.len()
-            ));
+            return Err(format!("HeliusMax sendBundle requires 1-4 transactions, got {}", txs.len()));
         }
-        log_time!("helius(max) sendBundle: ", {
+        {
+            let start = std::time::Instant::now();
             let mut encoded_txs = Vec::with_capacity(txs.len());
             let mut sigs: Vec<Signature> = Vec::with_capacity(txs.len());
             for tx in txs {
@@ -204,12 +207,10 @@ impl crate::platform_clients::SendBundle for HeliusMax {
                 encoded_txs.push(tx_base64);
                 sigs.push(tx.sig());
             }
-            let res = self
-                .http_client
-                .post(&self.endpoint)
-                .header("Content-Type", "application/json")
-                .header("api-key", self.auth_token.as_str())
-                .json(&json!({
+            let body = crate::http_timing::tracked_json_body(
+                "helius(max) sendBundle: ",
+                start,
+                &json!({
                     "id": 1,
                     "jsonrpc": "2.0",
                     "method": "sendBundle",
@@ -217,7 +218,14 @@ impl crate::platform_clients::SendBundle for HeliusMax {
                         encoded_txs,
                         { "encoding": "base64" }
                     ],
-                }))
+                }),
+            )?;
+            let res = self
+                .http_client
+                .post(&self.endpoint)
+                .header("Content-Type", "application/json")
+                .header("api-key", self.auth_token.as_str())
+                .body(body)
                 .send()
                 .await;
             let response = match res {
@@ -238,7 +246,7 @@ impl crate::platform_clients::SendBundle for HeliusMax {
                 }
             }
             Ok(sigs)
-        })
+        }
     }
 }
 

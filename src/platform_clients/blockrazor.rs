@@ -9,7 +9,6 @@ use rand::seq::IndexedRandom;
 use reqwest::Client;
 use serde_json::json;
 use std::sync::Arc;
-use utils::log_time;
 
 use solana_sdk::{pubkey, pubkey::Pubkey};
 
@@ -126,17 +125,23 @@ fn read_auth_token_from_env() -> String {
 #[async_trait::async_trait]
 impl SendTx for Blockrazor {
     async fn send_tx(&self, tx: &VersionedTransaction) -> Result<(), String> {
-        log_time!("blockrazor send:", {
+        {
+            let start = std::time::Instant::now();
             let tx_base64 = tx.to_base64().map_err(|e| e.to_string())?;
+            let body = crate::http_timing::tracked_json_body(
+                "blockrazor send:",
+                start,
+                &json!({
+                    "transaction": tx_base64,
+                    "mode": "fast"
+                }),
+            )?;
             let res = self
                 .http_client
                 .post(&self.endpoint)
                 .header("Content-Type", "application/json")
                 .header("apikey", self.auth_token.as_str())
-                .json(&json!({
-                    "transaction": tx_base64,
-                    "mode": "fast"
-                }))
+                .body(body)
                 .send()
                 .await;
             let response = match res {
@@ -151,7 +156,7 @@ impl SendTx for Blockrazor {
             };
             log::info!("{:?}", response);
             Ok(())
-        })
+        }
     }
 }
 

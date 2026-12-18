@@ -49,7 +49,6 @@ use log::info;
 use rand::seq::IndexedRandom;
 use reqwest::Client;
 use serde_json::json;
-use utils::log_time;
 
 use solana_sdk::transaction::VersionedTransaction;
 use solana_sdk::{pubkey, pubkey::Pubkey};
@@ -214,7 +213,8 @@ impl Default for Syncro {
 #[async_trait::async_trait]
 impl crate::platform_clients::SendTx for Syncro {
     async fn send_tx(&self, tx: &VersionedTransaction) -> Result<(), String> {
-        log_time!("syncro send: ", {
+        {
+            let start = std::time::Instant::now();
             let tx_base64 = tx.to_base64().map_err(|e| e.to_string())?;
             let mut req = self
                 .http_client
@@ -225,16 +225,18 @@ impl crate::platform_clients::SendTx for Syncro {
                 req = req.header("Authorization", format!("Bearer {key}"));
             }
 
-            let res = req
-                .json(&json!({
+            let body = crate::http_timing::tracked_json_body(
+                "syncro send: ",
+                start,
+                &json!({
                     "jsonrpc": "2.0",
                     "id": 1,
                     "method": "sendTransaction",
                     // skipPreflight: true —— 文档推荐，preflight 只增加延迟
                     "params": [tx_base64, { "encoding": "base64", "skipPreflight": true }],
-                }))
-                .send()
-                .await;
+                }),
+            )?;
+            let res = req.body(body).send().await;
 
             let resp = match res {
                 Ok(resp) => resp,
@@ -278,7 +280,7 @@ impl crate::platform_clients::SendTx for Syncro {
                 }
                 Err(e) => Err(format!("syncro response parse error: {e}, raw: {text}")),
             }
-        })
+        }
     }
 }
 

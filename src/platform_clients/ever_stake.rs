@@ -1,15 +1,16 @@
 use log::info;
 use rand::seq::IndexedRandom;
+use reqwest::Client;
+use serde_json::json;
 use solana_client::nonblocking::rpc_client::RpcClient;
 use std::fmt;
 use std::sync::Arc;
-use utils::log_time;
 
-use solana_sdk::{pubkey, pubkey::Pubkey};
 use solana_sdk::transaction::VersionedTransaction;
+use solana_sdk::{pubkey, pubkey::Pubkey};
 
-use crate::constants::REGION;
-use crate::platform_clients::{PlatformName, Region};
+use crate::constants::{HTTP_CLIENT, REGION};
+use crate::platform_clients::{PlatformName, Region, TxExt};
 
 pub const EVER_STAKE_TIP_ACCOUNTS: &[Pubkey] = &[
     pubkey!("J4cL8c22KNLHwheuWxK1SCYBWASWPGhEi6xvcGyf6o3S"),
@@ -34,7 +35,10 @@ pub const EVER_STAKE_ENDPOINTS: &[&str] = &[
 
 #[derive(Clone)]
 pub struct EverStake {
+    /// 保留给外部兼容；HTTP 发送走下面的 `http_client`（与其它平台共用连接池）。
     pub json_rpc_client: Arc<RpcClient>,
+    pub endpoint: String,
+    pub http_client: Arc<Client>,
 }
 
 impl EverStake {
@@ -68,8 +72,11 @@ impl EverStake {
 
     /// 显式构造：指定地区，不读取任何环境变量。
     pub fn from_region(region: Region) -> Self {
+        let endpoint = Self::endpoint_for(region).to_string();
         EverStake {
-            json_rpc_client: Arc::new(RpcClient::new(Self::endpoint_for(region).to_string())),
+            json_rpc_client: Arc::new(RpcClient::new(endpoint.clone())),
+            endpoint,
+            http_client: HTTP_CLIENT.clone(),
         }
     }
 
@@ -78,8 +85,11 @@ impl EverStake {
     }
 
     pub fn init_with(rpc_url: impl Into<String>) -> Self {
+        let endpoint = rpc_url.into();
         EverStake {
-            json_rpc_client: Arc::new(RpcClient::new(rpc_url.into())),
+            json_rpc_client: Arc::new(RpcClient::new(endpoint.clone())),
+            endpoint,
+            http_client: HTTP_CLIENT.clone(),
         }
     }
 }
@@ -87,12 +97,44 @@ impl EverStake {
 #[async_trait::async_trait]
 impl crate::platform_clients::SendTx for EverStake {
     async fn send_tx(&self, tx: &VersionedTransaction) -> Result<(), String> {
-        log_time!("ever stake rpc send: ", {
-            match self.json_rpc_client.send_transaction(tx).await {
-                Ok(_) => Ok(()),
-                Err(e) => Err(format!("Everstake send error: {}", e)),
-            }
-        })
+        let start = std::time::Instant::now();
+        let tx_base64 = tx.to_base64().map_err(|e| e.to_string())?;
+        let body = crate::http_timing::tracked_json_body(
+            "ever stake rpc send: ",
+            start,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "sendTransaction",
+                "params": [
+                    tx_base64,
+                    {
+                        "encoding": "base64",
+                        "preflightCommitment": "finalized",
+                    }
+                ],
+            }),
+        )?;
+        let res = self
+            .http_client
+            .post(&self.endpoint)
+            .header("Content-Type", "application/json")
+            .body(body)
+            .send()
+            .await
+            .map_err(|e| format!("Everstake send error: {}", e))?;
+
+        let status = res.status();
+        let text = res.text().await.unwrap_or_default();
+        if !status.is_success() {
+            return Err(format!("Everstake send error: HTTP {status}: {text}"));
+        }
+        let parsed: serde_json::Value =
+            serde_json::from_str(&text).map_err(|e| format!("Everstake response parse error: {e}, raw: {text}"))?;
+        if let Some(err) = parsed.get("error") {
+            return Err(format!("Everstake send error: {}", err));
+        }
+        Ok(())
     }
 }
 

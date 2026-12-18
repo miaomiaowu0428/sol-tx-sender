@@ -46,7 +46,6 @@ use log::info;
 use rand::seq::IndexedRandom;
 use reqwest::Client;
 use serde_json::json;
-use utils::log_time;
 
 use solana_sdk::transaction::VersionedTransaction;
 use solana_sdk::{pubkey, pubkey::Pubkey};
@@ -277,7 +276,7 @@ struct LandXRpcError {
 #[async_trait::async_trait]
 impl SendTx for LandX {
     async fn send_tx(&self, tx: &VersionedTransaction) -> Result<(), String> {
-        log_time!("landx send: ", {
+        {
             let tx_base64 = tx.to_base64().map_err(|e| e.to_string())?;
             // 同一份 tx_base64 并发打到所有入口（签名相同，服务端看到的是同一笔）。
             let body = json!({
@@ -326,22 +325,20 @@ impl SendTx for LandX {
                 ));
             }
             Ok(())
-        })
+        }
     }
 }
 
 /// 往**单个**入口发一次 `sendTransaction`，返回签名或错误。
 ///
 /// 抽出来是为了让扇出循环里每个 task 都很薄（只做一次 POST + 解析）。
-async fn post_one(
-    client: &Arc<Client>,
-    url: &str,
-    body: &serde_json::Value,
-) -> Result<String, String> {
+async fn post_one(client: &Arc<Client>, url: &str, body: &serde_json::Value) -> Result<String, String> {
+    let start = std::time::Instant::now();
+    let body = crate::http_timing::tracked_json_body("landx send: ", start, body)?;
     let res = client
         .post(url)
         .header("Content-Type", "application/json")
-        .json(body)
+        .body(body)
         .send()
         .await
         .map_err(|e| format!("send error: {e}"))?;

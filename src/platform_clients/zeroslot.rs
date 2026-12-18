@@ -3,7 +3,6 @@ use rand::seq::IndexedRandom;
 use reqwest::Client;
 use serde_json::json;
 use std::sync::Arc;
-use utils::log_time;
 
 use solana_sdk::{pubkey, pubkey::Pubkey};
 
@@ -100,17 +99,17 @@ impl ZeroSlot {
 #[async_trait::async_trait]
 impl crate::platform_clients::SendTx for ZeroSlot {
     async fn send_tx(&self, tx: &VersionedTransaction) -> Result<(), String> {
-        log_time!("0slot send: ", {
+        {
+            let start = std::time::Instant::now();
             let tx_base64 = tx.to_base64().map_err(|e| e.to_string())?;
             let mut url = String::new();
             url.push_str(&self.endpoint);
             url.push_str("?api-key=");
             url.push_str(&self.token);
-            let res = self
-                .http_client
-                .post(&url)
-                .header("Content-Type", "application/json")
-                .json(&json! ({
+            let body = crate::http_timing::tracked_json_body(
+                "0slot send: ",
+                start,
+                &json! ({
                     "jsonrpc": "2.0",
                     "id": 1,
                     "method": "sendTransaction",
@@ -121,7 +120,13 @@ impl crate::platform_clients::SendTx for ZeroSlot {
                             "skipPreflight": true,
                         }
                     ],
-                }))
+                }),
+            )?;
+            let res = self
+                .http_client
+                .post(&url)
+                .header("Content-Type", "application/json")
+                .body(body)
                 .send()
                 .await;
             let response = match res {
@@ -136,7 +141,7 @@ impl crate::platform_clients::SendTx for ZeroSlot {
             };
             info!("zeroslot: {}", response);
             Ok(())
-        })
+        }
     }
 }
 

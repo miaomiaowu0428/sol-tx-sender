@@ -1,0 +1,121 @@
+//! HTTP 请求“发送部分”计时。
+//!
+//! 只记录请求 body **最后一帧被 hyper 取走**的时刻。请求进入 reqwest 后，
+//! hyper 会主动 pull body；最后一帧被 pull 的时刻就是这一侧能掌控的“已把请求
+//! 交出去”的时间点。此后等待响应头/响应体的时间不计入。
+//!
+//! 实现方式：用 [`reqwest::Body::wrap`] 包一层自定义的 [`http_body::Body`]，
+//! 不改 TCP/TLS/HTTP 协议栈，也不影响连接池、keep-alive、重试或换 key。
+//!
+//! 日志格式保持与 `utils::log_time!` 一致（`[timeit] <label> cost <ms> ms`），
+//! 只是打印时机从“拿到完整响应之后”提前到“最后一帧被 hyper 取走时”。
+
+use std::pin::Pin;
+use std::task::{Context, Poll};
+use std::time::Instant;
+
+use bytes::Bytes;
+use http_body::{Body, Frame, SizeHint};
+use http_body_util::Full;
+
+/// 包住单块请求 body，在最后一帧被 poll 时打印一次发送耗时。
+pub struct TimedBody {
+    inner: Full<Bytes>,
+    label: &'static str,
+    start: Instant,
+    logged: bool,
+}
+
+impl TimedBody {
+    pub fn new(label: &'static str, start: Instant, bytes: impl Into<Bytes>) -> Self {
+        Self {
+            inner: Full::new(bytes.into()),
+            label,
+            start,
+            logged: false,
+        }
+    }
+
+    fn log_once(&mut self) {
+        if self.logged {
+            return;
+        }
+        self.logged = true;
+        let ms = self.start.elapsed().as_secs_f64() * 1000.0;
+        log::info!("[timeit] {} cost {:.3} ms", self.label, ms);
+    }
+}
+
+impl Body for TimedBody {
+    type Data = Bytes;
+    type Error = std::convert::Infallible;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+        let this = self.get_mut();
+        let poll = Pin::new(&mut this.inner).poll_frame(cx);
+
+        match &poll {
+            // Full 的最后一帧返回后 is_end_stream() 即变为 true。
+            Poll::Ready(Some(Ok(_))) if this.inner.is_end_stream() => this.log_once(),
+            // 兜底：如果 hyper 以 None 的方式结束 body，也在此时打点。
+            Poll::Ready(None) => this.log_once(),
+            _ => {}
+        }
+
+        poll
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.inner.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.inner.size_hint()
+    }
+}
+
+/// 用 [`TimedBody`] 包装原始字节，交给 reqwest 作为请求 body。
+pub fn tracked_body(label: &'static str, start: Instant, bytes: impl Into<Bytes>) -> reqwest::Body {
+    reqwest::Body::wrap(TimedBody::new(label, start, bytes))
+}
+
+/// 序列化为 JSON 后用 [`TimedBody`] 包装，交给 reqwest 作为请求 body。
+///
+/// 序列化在计时范围内；序列化失败返回可直接用 `?` 转成 `String` 的错误。
+pub fn tracked_json_body<T: serde::Serialize>(
+    label: &'static str,
+    start: Instant,
+    value: &T,
+) -> Result<reqwest::Body, String> {
+    let bytes = serde_json::to_vec(value).map_err(|e| format!("serialize request body for {label}: {e}"))?;
+    Ok(tracked_body(label, start, bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use http_body_util::BodyExt;
+
+    #[test]
+    fn size_hint_and_end_stream_are_preserved() {
+        let body = TimedBody::new("test", Instant::now(), b"hello".to_vec());
+        assert!(!body.is_end_stream());
+        assert_eq!(body.size_hint().exact(), Some(5));
+    }
+
+    #[tokio::test]
+    async fn logs_when_last_frame_is_taken() {
+        let mut body = TimedBody::new("test", Instant::now(), b"hello".to_vec());
+        let frame = body.frame().await.expect("frame").expect("ok frame");
+        assert_eq!(frame.into_data().unwrap(), &b"hello"[..]);
+        assert!(body.is_end_stream());
+        assert!(body.logged, "最后一帧被取走后应已打点");
+
+        // 后续再 poll 不应重复打点。
+        assert!(body.frame().await.is_none());
+        assert!(body.logged);
+    }
+}

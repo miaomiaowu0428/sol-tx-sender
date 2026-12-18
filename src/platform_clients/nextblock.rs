@@ -10,7 +10,6 @@ use rand::seq::IndexedRandom;
 use reqwest::Client;
 use serde_json::json;
 use std::sync::Arc;
-use utils::log_time;
 
 use solana_sdk::{pubkey, pubkey::Pubkey};
 
@@ -114,21 +113,27 @@ impl NextBlock {
 #[async_trait::async_trait]
 impl crate::platform_clients::SendTx for NextBlock {
     async fn send_tx(&self, tx: &VersionedTransaction) -> Result<(), String> {
-        log_time!("next block send: ", {
+        {
+            let start = std::time::Instant::now();
             let tx_base64 = tx.to_base64().map_err(|e| e.to_string())?;
             let url = format!("{}/api/v2/submit", self.endpoint);
 
+            let body = crate::http_timing::tracked_json_body(
+                "next block send: ",
+                start,
+                &json! ({
+                    "transaction": {
+                        "content": tx_base64
+                    },
+                    "frontRunningProtection": true
+                }),
+            )?;
             let res = self
                 .http_client
                 .post(&url)
                 .header("Content-Type", "application/json")
                 .header("Authorization", &self.auth_token)
-                .json(&json! ({
-                    "transaction": {
-                        "content": tx_base64
-                    },
-                    "frontRunningProtection": true
-                }))
+                .body(body)
                 .send()
                 .await;
 
@@ -145,7 +150,7 @@ impl crate::platform_clients::SendTx for NextBlock {
 
             info!("NextBlock response: {}", response);
             Ok(())
-        })
+        }
     }
 }
 
@@ -157,6 +162,7 @@ impl crate::platform_clients::SendBundle for NextBlock {
             return Err(format!("NextBlock bundle requires 2-4 transactions, got {}", txs.len()));
         }
 
+        let start = std::time::Instant::now();
         let url = format!("{}/api/v2/submit-batch", self.endpoint);
 
         // 构建 entries 数组
@@ -172,16 +178,20 @@ impl crate::platform_clients::SendBundle for NextBlock {
             }));
         }
 
-        let request_body = json!({
-            "entries": entries
-        });
+        let body = crate::http_timing::tracked_json_body(
+            "next block bundle send: ",
+            start,
+            &json!({
+                "entries": entries
+            }),
+        )?;
 
         let res = self
             .http_client
             .post(&url)
             .header("Content-Type", "application/json")
             .header("Authorization", &self.auth_token)
-            .json(&request_body)
+            .body(body)
             .send()
             .await;
 

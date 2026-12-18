@@ -9,7 +9,6 @@ use rand::seq::IndexedRandom;
 use reqwest::Client;
 use serde_json::json;
 use std::sync::Arc;
-use utils::log_time;
 
 use solana_sdk::{pubkey, pubkey::Pubkey};
 
@@ -196,7 +195,7 @@ impl NodeOne {
 #[async_trait::async_trait]
 impl crate::platform_clients::SendTx for NodeOne {
     async fn send_tx(&self, tx: &VersionedTransaction) -> Result<(), String> {
-        log_time!("node1 send: ", {
+        {
             let tx_base64 = tx.to_base64().map_err(|e| e.to_string())?;
             // 同一份 tx_base64 并发打到所有入口（同签名）。
             let body = json!({
@@ -216,11 +215,16 @@ impl crate::platform_clients::SendTx for NodeOne {
                 let key = self.auth_token.clone();
                 let body = body.clone();
                 set.spawn(async move {
+                    let start = std::time::Instant::now();
+                    let body = match crate::http_timing::tracked_json_body("node1 send: ", start, &body) {
+                        Ok(body) => body,
+                        Err(e) => return (url, false, format!("serde_json error: {e}")),
+                    };
                     let res = client
                         .post(&url)
                         .header("Content-Type", "application/json")
                         .header("api-key", key.as_str())
-                        .json(&body)
+                        .body(body)
                         .send()
                         .await;
                     match res {
@@ -259,7 +263,7 @@ impl crate::platform_clients::SendTx for NodeOne {
                 ));
             }
             Ok(())
-        })
+        }
     }
 }
 

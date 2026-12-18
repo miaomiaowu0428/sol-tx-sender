@@ -18,7 +18,6 @@ use rand::seq::IndexedRandom;
 use reqwest::Client;
 use serde_json::json;
 use std::sync::Arc;
-use utils::log_time;
 
 use solana_sdk::signature::Signature;
 
@@ -106,7 +105,8 @@ impl Jito {
 #[async_trait::async_trait]
 impl crate::platform_clients::SendTx for Jito {
     async fn send_tx(&self, tx: &VersionedTransaction) -> Result<(), String> {
-        log_time!("jito send:", {
+        {
+            let start = std::time::Instant::now();
             let tx_base64 = tx.to_base64().map_err(|e| e.to_string())?;
             let request_body = match serde_json::to_string(&json!({
                 "id": 1,
@@ -131,7 +131,7 @@ impl crate::platform_clients::SendTx for Jito {
                 .http_client
                 .post(&url)
                 .header("Content-Type", "application/json")
-                .body(request_body)
+                .body(crate::http_timing::tracked_body("jito send:", start, request_body))
                 .send()
                 .await;
             let response = match res {
@@ -146,14 +146,15 @@ impl crate::platform_clients::SendTx for Jito {
             };
             log::info!("jito response: {:?}", response);
             Ok(())
-        })
+        }
     }
 }
 
 #[async_trait::async_trait]
 impl crate::platform_clients::SendBundle for Jito {
     async fn send_bundle(&self, txs: &[VersionedTransaction]) -> Result<Vec<Signature>, String> {
-        log_time!("jito bundle send: ", {
+        {
+            let start = std::time::Instant::now();
             // 将所有交易序列化并 base64 编码
             let mut encoded_txs = Vec::with_capacity(txs.len());
             let mut sigs: Vec<Signature> = Vec::with_capacity(txs.len());
@@ -182,7 +183,7 @@ impl crate::platform_clients::SendBundle for Jito {
                 .http_client
                 .post(&url)
                 .header("Content-Type", "application/json")
-                .body(request_body)
+                .body(crate::http_timing::tracked_body("jito bundle send: ", start, request_body))
                 .send()
                 .await;
             let response = match res {
@@ -210,7 +211,7 @@ impl crate::platform_clients::SendBundle for Jito {
                 }
                 Err(e) => Err(format!("jito response parse error: {}, raw: {}", e, response)),
             }
-        })
+        }
     }
 }
 

@@ -5,7 +5,6 @@ use reqwest::Client;
 use serde_json::json;
 use std::env;
 use std::sync::Arc;
-use utils::log_time;
 
 use solana_sdk::signature::Signature;
 
@@ -153,13 +152,19 @@ impl FlashBlock {
 impl FlashBlock {
     /// 调 FlashBlock REST `/api/v2/submit-batch`，返回服务端确认的签名列表。
     async fn submit_batch(&self, encoded_txs: &[String]) -> Result<Vec<String>, String> {
+        let start = std::time::Instant::now();
         let url = format!("{}/api/v2/submit-batch", self.endpoint);
+        let body = crate::http_timing::tracked_json_body(
+            "flash block send:",
+            start,
+            &json!({ "transactions": encoded_txs }),
+        )?;
         let res = self
             .http_client
             .post(&url)
             .header("Content-Type", "application/json")
             .header("Authorization", &self.auth_token)
-            .json(&json!({ "transactions": encoded_txs }))
+            .body(body)
             .send()
             .await
             .map_err(|e| format!("flashblock send error: {}", e))?;
@@ -177,12 +182,12 @@ impl FlashBlock {
 #[async_trait::async_trait]
 impl SendTx for FlashBlock {
     async fn send_tx(&self, tx: &VersionedTransaction) -> Result<(), String> {
-        log_time!("flash block send:", {
+        {
             let tx_base64 = tx.to_base64().map_err(|e| e.to_string())?;
             let signatures = self.submit_batch(&[tx_base64]).await?;
             log::info!("[FlashBlock] submitted: {:?}", signatures);
             Ok(())
-        })
+        }
     }
 }
 

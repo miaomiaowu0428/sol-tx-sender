@@ -9,7 +9,6 @@ use rand::seq::IndexedRandom;
 use reqwest::Client;
 use serde_json::json;
 use std::sync::Arc;
-use utils::log_time;
 
 use solana_sdk::{pubkey, pubkey::Pubkey};
 
@@ -122,14 +121,13 @@ impl HeliusSwqos {
 #[async_trait::async_trait]
 impl crate::platform_clients::SendTx for HeliusSwqos {
     async fn send_tx(&self, tx: &VersionedTransaction) -> Result<(), String> {
-        log_time!("helius(swqos) send: ", {
+        {
+            let start = std::time::Instant::now();
             let tx_base64 = tx.to_base64().map_err(|e| e.to_string())?;
-            let res = self
-                .http_client
-                .post(&self.endpoint)
-                .header("Content-Type", "application/json")
-                .header("api-key", self.auth_token.as_str())
-                .json(&json!({
+            let body = crate::http_timing::tracked_json_body(
+                "helius(swqos) send: ",
+                start,
+                &json!({
                     "id": 1,
                     "jsonrpc": "2.0",
                     "method": "sendTransaction",
@@ -141,7 +139,14 @@ impl crate::platform_clients::SendTx for HeliusSwqos {
                             "maxRetries": 0,
                         }
                     ],
-                }))
+                }),
+            )?;
+            let res = self
+                .http_client
+                .post(&self.endpoint)
+                .header("Content-Type", "application/json")
+                .header("api-key", self.auth_token.as_str())
+                .body(body)
                 .send()
                 .await;
             let response = match res {
@@ -156,7 +161,7 @@ impl crate::platform_clients::SendTx for HeliusSwqos {
             };
             info!("helius(swqos): {}", response);
             Ok(())
-        })
+        }
     }
 }
 

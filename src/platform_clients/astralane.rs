@@ -53,7 +53,6 @@ use rand::seq::IndexedRandom;
 use reqwest::Client;
 use serde_json::json;
 use std::sync::Arc;
-use utils::log_time;
 
 use crate::platform_clients::{BuildTx, TxExt};
 use solana_sdk::signature::Signature;
@@ -348,12 +347,11 @@ impl crate::platform_clients::BundleSender for Astralane {
             sigs.push(tx.sig());
         }
 
+        let start = std::time::Instant::now();
         let primary = self.primary();
         let base = primary.strip_suffix("/iris").unwrap_or(primary);
-        let url = format!(
-            "{base}/irisb?api-key={}&method=sendBatch&{SUBMIT_URL_QUERY}",
-            self.auth_token
-        );
+        let url = format!("{base}/irisb?api-key={}&method=sendBatch&{SUBMIT_URL_QUERY}", self.auth_token);
+        let body = crate::http_timing::tracked_body("astralane irisb send: ", start, body);
         let response = self
             .http_client
             .post(&url)
@@ -384,7 +382,7 @@ impl crate::platform_clients::BundleSender for Astralane {
 #[async_trait::async_trait]
 impl crate::platform_clients::SendTx for Astralane {
     async fn send_tx(&self, tx: &VersionedTransaction) -> Result<(), String> {
-        log_time!("astralane send: ", {
+        {
             let tx_base64 = tx.to_base64().map_err(|e| e.to_string())?;
             let req_json = json!({
                 "jsonrpc": "2.0",
@@ -400,6 +398,7 @@ impl crate::platform_clients::SendTx for Astralane {
                     { "mevProtect": false }
                 ],
             });
+            let req_bytes = serde_json::to_vec(&req_json).map_err(|e| format!("serde_json error: {e}"))?;
             // 并发打到所有入口：**同一份 tx_base64**（同一签名）。
             // 只要有一个入口 2xx 就算发出去了；全失败才返回错误。
             let mut set = tokio::task::JoinSet::new();
@@ -407,14 +406,15 @@ impl crate::platform_clients::SendTx for Astralane {
                 let client = self.http_client.clone();
                 let url = Self::submit_url_for(endpoint);
                 let key = self.auth_token.clone();
-                let body = req_json.clone();
+                let body = req_bytes.clone();
                 let label = endpoint.clone();
                 set.spawn(async move {
+                    let start = std::time::Instant::now();
                     let res = client
                         .post(&url)
                         .header("Content-Type", "application/json")
                         .header("api-key", key.as_str())
-                        .json(&body)
+                        .body(crate::http_timing::tracked_body("astralane send: ", start, body))
                         .send()
                         .await;
                     match res {
@@ -453,13 +453,14 @@ impl crate::platform_clients::SendTx for Astralane {
                 ));
             }
             Ok(())
-        })
+        }
     }
 }
 
 #[async_trait::async_trait]
 impl crate::platform_clients::SendBundle for Astralane {
     async fn send_bundle(&self, txs: &[VersionedTransaction]) -> Result<Vec<Signature>, String> {
+        let start = std::time::Instant::now();
         // 将所有交易序列化并 base64 编码
         let mut encoded_txs = Vec::with_capacity(txs.len());
         let mut sigs: Vec<Signature> = Vec::with_capacity(txs.len());
@@ -495,7 +496,11 @@ impl crate::platform_clients::SendBundle for Astralane {
             .post(&self.submit_url())
             .header("Content-Type", "application/json")
             .header("api-key", self.auth_token.as_str())
-            .body(request_body)
+            .body(crate::http_timing::tracked_body(
+                "astralane bundle send: ",
+                start,
+                request_body,
+            ))
             .send()
             .await;
 
