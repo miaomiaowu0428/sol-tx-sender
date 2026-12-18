@@ -54,9 +54,7 @@ impl Stellium {
     /// - `Unknown` → Frankfurt
     pub fn endpoint_for(region: Region) -> &'static str {
         match region {
-            Region::NewYork | Region::Pittsburgh | Region::LosAngeles | Region::SaltLakeCity => {
-                STELLIUM_ENDPOINTS[0]
-            }
+            Region::NewYork | Region::Pittsburgh | Region::LosAngeles | Region::SaltLakeCity => STELLIUM_ENDPOINTS[0],
             Region::Frankfurt | Region::Frankfurt2 => STELLIUM_ENDPOINTS[1],
             Region::Amsterdam | Region::Limburg | Region::Lithuania => STELLIUM_ENDPOINTS[2],
             Region::London | Region::Dublin => STELLIUM_ENDPOINTS[3],

@@ -5,9 +5,9 @@ use rand::seq::IndexedRandom;
 use solana_sdk::pubkey::Pubkey;
 use solana_sdk::{signature::Keypair, transaction::VersionedTransaction};
 use solana_tls_utils::{SkipServerVerification, new_dummy_x509_certificate};
+use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
-use std::fmt;
 use utils::log_time;
 
 use crate::constants::REGION;
@@ -36,12 +36,8 @@ impl EverStakeQuic {
     pub fn endpoint_for(region: Region) -> &'static str {
         match region {
             Region::Frankfurt | Region::Frankfurt2 => "64.130.57.62:11809",
-            Region::NewYork | Region::Pittsburgh | Region::LosAngeles | Region::SaltLakeCity => {
-                "64.130.59.154:11809"
-            }
-            Region::Amsterdam | Region::London | Region::Dublin | Region::Limburg | Region::Lithuania => {
-                "74.118.140.197:11809"
-            }
+            Region::NewYork | Region::Pittsburgh | Region::LosAngeles | Region::SaltLakeCity => "64.130.59.154:11809",
+            Region::Amsterdam | Region::London | Region::Dublin | Region::Limburg | Region::Lithuania => "74.118.140.197:11809",
             Region::Tokyo | Region::Singapore => "208.91.107.171:11809",
             Region::Unknown => "64.130.57.62:11809",
         }

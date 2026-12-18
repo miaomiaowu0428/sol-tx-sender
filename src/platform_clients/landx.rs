@@ -93,14 +93,8 @@ pub const LANDX_UDP_ONLY_HOSTS: &[&str] = &["fra2.landx.dev", "fra3.landx.dev", 
 ///
 /// 值里可能包含 **仅 UDP** 的机器（`fra2`/`fra3`）——HTTP 客户端会自动过滤掉。
 pub const LANDX_CITY_GROUPS: &[(&str, &[&str])] = &[
-    (
-        "ams1.landx.dev",
-        &["ams1.landx.dev", "ams2.landx.dev"],
-    ),
-    (
-        "fra1.landx.dev",
-        &["fra1.landx.dev", "fra2.landx.dev", "fra3.landx.dev"],
-    ),
+    ("ams1.landx.dev", &["ams1.landx.dev", "ams2.landx.dev"]),
+    ("fra1.landx.dev", &["fra1.landx.dev", "fra2.landx.dev", "fra3.landx.dev"]),
 ];
 
 /// 取某个 host 所在城市的全部机器（没有配置就只返回它自己）。
@@ -173,10 +167,7 @@ impl LandX {
 
     /// **HTTP 可用**的裸 host 全集（用于 `LANDX_FANOUT` 校验与 `all`）。
     pub fn http_hosts() -> Vec<&'static str> {
-        LANDX_HTTP_HOSTS
-            .iter()
-            .map(|u| u.trim_start_matches("http://"))
-            .collect()
+        LANDX_HTTP_HOSTS.iter().map(|u| u.trim_start_matches("http://")).collect()
     }
 
     /// 按 region + `LANDX_FANOUT` 算出最终的 base URL 列表。
@@ -208,11 +199,7 @@ impl LandX {
         if self.api_key.is_empty() {
             return Err("LANDX_API_KEY is empty".into());
         }
-        Ok(format!(
-            "{}/{}",
-            endpoint.trim_end_matches('/'),
-            self.api_key
-        ))
+        Ok(format!("{}/{}", endpoint.trim_end_matches('/'), self.api_key))
     }
 
     /// 当前区域的 **HTTP 健康检查** URL：`http://<host>/ping`（成功返回 `ok`）。
@@ -350,10 +337,7 @@ async fn post_one(client: &Arc<Client>, url: &str, body: &serde_json::Value) -> 
         .get("Retry-After")
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned);
-    let text = res
-        .text()
-        .await
-        .map_err(|e| format!("response text error: {e}"))?;
+    let text = res.text().await.map_err(|e| format!("response text error: {e}"))?;
 
     if status.as_u16() == 429 {
         return Err(format!(
@@ -370,9 +354,7 @@ async fn post_one(client: &Arc<Client>, url: &str, body: &serde_json::Value) -> 
             if let Some(err) = parsed.error {
                 return Err(format!("rpc error {}: {}", err.code, err.message));
             }
-            parsed
-                .result
-                .ok_or_else(|| format!("unexpected response: {text}"))
+            parsed.result.ok_or_else(|| format!("unexpected response: {text}"))
         }
         Err(e) => Err(format!("response parse error: {e}, raw: {text}")),
     }
@@ -435,10 +417,7 @@ mod tests {
 
         // region：同城其他机器
         let region = resolve_fanout(ams1, &all, "region").unwrap();
-        assert_eq!(
-            region,
-            vec!["ams1.landx.dev".to_string(), "ams2.landx.dev".to_string()]
-        );
+        assert_eq!(region, vec!["ams1.landx.dev".to_string(), "ams2.landx.dev".to_string()]);
         assert_eq!(resolve_fanout(ams1, &all, "auto").unwrap(), region);
 
         // all：该通道全部机器
@@ -446,10 +425,7 @@ mod tests {
 
         // 显式列表（去重 + 主入口保持第一）
         let pick = resolve_fanout(ams1, &all, "ams2,ams1,ams2").unwrap();
-        assert_eq!(
-            pick,
-            vec!["ams1.landx.dev".to_string(), "ams2.landx.dev".to_string()]
-        );
+        assert_eq!(pick, vec!["ams1.landx.dev".to_string(), "ams2.landx.dev".to_string()]);
 
         // 拼错必须报错（而不是静默少发）
         let err = resolve_fanout(ams1, &all, "ams3").unwrap_err();

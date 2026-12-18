@@ -14,6 +14,7 @@
 //! 3. **所有区域并发发送**
 //!    官方建议同时发往所有 endpoint 以获得最低延迟。
 
+use crate::platform_clients::PlatformName;
 use crate::platform_clients::harmonic_proto::{
     auth::{GenerateAuthChallengeRequest, GenerateAuthTokensRequest, Role, auth_service_client::AuthServiceClient},
     bundle::Bundle,
@@ -21,7 +22,6 @@ use crate::platform_clients::harmonic_proto::{
     searcher::{SendBundleRequest, searcher_service_client::SearcherServiceClient},
     shared::Header,
 };
-use crate::platform_clients::PlatformName;
 
 use anyhow::{Context, anyhow};
 use log::{error, info};

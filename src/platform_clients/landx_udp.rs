@@ -107,16 +107,16 @@ impl LandXUdp {
     /// 区域 → UDP **主**机房（**包含仅 UDP 的 4 个**，这是相比 HTTP 通道多出来的）。
     pub fn endpoint_for(region: Region) -> &'static str {
         match region {
-            Region::Amsterdam => LANDX_UDP_HOSTS[0],                       // ams1
-            Region::Frankfurt => LANDX_UDP_HOSTS[2],                       // fra1
-            Region::Frankfurt2 => LANDX_UDP_HOSTS[3],                      // fra2（仅 UDP）
+            Region::Amsterdam => LANDX_UDP_HOSTS[0],                                         // ams1
+            Region::Frankfurt => LANDX_UDP_HOSTS[2],                                         // fra1
+            Region::Frankfurt2 => LANDX_UDP_HOSTS[3],                                        // fra2（仅 UDP）
             Region::NewYork | Region::Pittsburgh | Region::LosAngeles => LANDX_UDP_HOSTS[5], // ny1
-            Region::Tokyo => LANDX_UDP_HOSTS[6],                           // tyo1
-            Region::London => LANDX_UDP_HOSTS[7],                          // lon1
-            Region::Dublin => LANDX_UDP_HOSTS[10],                         // dub1（仅 UDP）
-            Region::Singapore => LANDX_UDP_HOSTS[8],                       // sgp1
-            Region::SaltLakeCity => LANDX_UDP_HOSTS[9],                    // slc1（仅 UDP）
-            Region::Limburg | Region::Lithuania | Region::Unknown => LANDX_UDP_HOSTS[2], // fra1
+            Region::Tokyo => LANDX_UDP_HOSTS[6],                                             // tyo1
+            Region::London => LANDX_UDP_HOSTS[7],                                            // lon1
+            Region::Dublin => LANDX_UDP_HOSTS[10],                                           // dub1（仅 UDP）
+            Region::Singapore => LANDX_UDP_HOSTS[8],                                         // sgp1
+            Region::SaltLakeCity => LANDX_UDP_HOSTS[9],                                      // slc1（仅 UDP）
+            Region::Limburg | Region::Lithuania | Region::Unknown => LANDX_UDP_HOSTS[2],     // fra1
         }
     }
 
@@ -168,11 +168,7 @@ impl LandXUdp {
         info!(
             "[LandXUdp] 目标 {} 台: {}",
             targets.len(),
-            targets
-                .iter()
-                .map(|(h, _)| h.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
+            targets.iter().map(|(h, _)| h.as_str()).collect::<Vec<_>>().join(", ")
         );
 
         Ok(Self {
@@ -433,12 +429,7 @@ mod tests {
     /// 法兰克福的 `region` 扇出在 UDP 侧能拿到 3 台（fra1/fra2/fra3，后两台仅 UDP）。
     #[test]
     fn frankfurt_udp_region_fanout_covers_three_hosts() {
-        let list = crate::platform_clients::landx::resolve_fanout(
-            "fra1.landx.dev",
-            LANDX_UDP_HOSTS,
-            "region",
-        )
-        .unwrap();
+        let list = crate::platform_clients::landx::resolve_fanout("fra1.landx.dev", LANDX_UDP_HOSTS, "region").unwrap();
         assert_eq!(
             list,
             vec![
@@ -452,23 +443,10 @@ mod tests {
     /// UDP 侧能看到全部 11 台，`all` 会全部包含。
     #[test]
     fn udp_region_fanout_for_amsterdam() {
-        let list = crate::platform_clients::landx::resolve_fanout(
-            "ams1.landx.dev",
-            LANDX_UDP_HOSTS,
-            "region",
-        )
-        .unwrap();
-        assert_eq!(
-            list,
-            vec!["ams1.landx.dev".to_string(), "ams2.landx.dev".to_string()]
-        );
+        let list = crate::platform_clients::landx::resolve_fanout("ams1.landx.dev", LANDX_UDP_HOSTS, "region").unwrap();
+        assert_eq!(list, vec!["ams1.landx.dev".to_string(), "ams2.landx.dev".to_string()]);
 
-        let all = crate::platform_clients::landx::resolve_fanout(
-            "ams1.landx.dev",
-            LANDX_UDP_HOSTS,
-            "all",
-        )
-        .unwrap();
+        let all = crate::platform_clients::landx::resolve_fanout("ams1.landx.dev", LANDX_UDP_HOSTS, "all").unwrap();
         assert_eq!(all.len(), LANDX_UDP_HOSTS.len());
     }
 

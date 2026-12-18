@@ -54,11 +54,7 @@ impl ZeroSlot {
         match region {
             Region::NewYork | Region::Pittsburgh => ZEROSLOT_ENDPOINT[0],
             Region::Frankfurt | Region::Frankfurt2 => ZEROSLOT_ENDPOINT[1],
-            Region::Amsterdam
-            | Region::London
-            | Region::Dublin
-            | Region::Limburg
-            | Region::Lithuania => ZEROSLOT_ENDPOINT[2],
+            Region::Amsterdam | Region::London | Region::Dublin | Region::Limburg | Region::Lithuania => ZEROSLOT_ENDPOINT[2],
             Region::Tokyo => ZEROSLOT_ENDPOINT[3],
             Region::LosAngeles | Region::SaltLakeCity => ZEROSLOT_ENDPOINT[4],
             Region::Singapore => ZEROSLOT_ENDPOINT[3],

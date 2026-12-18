@@ -258,10 +258,7 @@ impl Astralane {
                 .map(|(_, url)| *url)
                 .ok_or_else(|| {
                     let known: Vec<&str> = ASTRALANE_HOSTS.iter().map(|(a, _)| *a).collect();
-                    format!(
-                        "未知端点别名 `{token}`（可用: off | all | {}）",
-                        known.join(", ")
-                    )
+                    format!("未知端点别名 `{token}`（可用: off | all | {}）", known.join(", "))
                 })?;
             out.push(url.to_string());
         }

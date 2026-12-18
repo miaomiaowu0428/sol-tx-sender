@@ -131,9 +131,7 @@ impl NodeOneQuic {
     /// - `Unknown` → Frankfurt
     pub fn endpoint_for(region: Region) -> &'static str {
         match region {
-            Region::NewYork | Region::Pittsburgh | Region::LosAngeles | Region::SaltLakeCity => {
-                NODEONE_QUIC_ENDPOINTS[0]
-            }
+            Region::NewYork | Region::Pittsburgh | Region::LosAngeles | Region::SaltLakeCity => NODEONE_QUIC_ENDPOINTS[0],
             Region::Amsterdam | Region::Limburg | Region::Lithuania => NODEONE_QUIC_ENDPOINTS[2],
             Region::London => NODEONE_QUIC_ENDPOINTS[3],
             Region::Tokyo => NODEONE_QUIC_ENDPOINTS[4],
@@ -244,14 +242,9 @@ impl NodeOneQuic {
 
     /// 第一个双向 stream 上发 16 字节 UUID 完成认证。
     async fn authenticate(connection: &Connection, api_key_uuid: &[u8; 16]) -> Result<(), String> {
-        let (mut send, mut recv) = connection
-            .open_bi()
-            .await
-            .map_err(|e| format!("auth open_bi: {e}"))?;
+        let (mut send, mut recv) = connection.open_bi().await.map_err(|e| format!("auth open_bi: {e}"))?;
 
-        send.write_all(api_key_uuid)
-            .await
-            .map_err(|e| format!("auth write: {e}"))?;
+        send.write_all(api_key_uuid).await.map_err(|e| format!("auth write: {e}"))?;
         send.finish().map_err(|e| format!("auth finish: {e}"))?;
 
         let mut buf = [0u8; AUTH_REPLY_BUF];
@@ -290,11 +283,7 @@ impl NodeOneQuic {
     }
 
     fn load_connection(&self) -> Connection {
-        self.inner
-            .connection
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+        self.inner.connection.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// 真正重连：握手 + 认证 + 写回。调用方需持有重连锁。
@@ -406,9 +395,7 @@ impl SendErr {
 /// 读响应帧：`status: u16 BE` + `msg_len: u32 BE` + `msg`。
 async fn read_response(recv: &mut quinn::RecvStream) -> Result<(u16, String), String> {
     let mut header = [0u8; 6];
-    recv.read_exact(&mut header)
-        .await
-        .map_err(|e| format!("read header: {e}"))?;
+    recv.read_exact(&mut header).await.map_err(|e| format!("read header: {e}"))?;
 
     let status = u16::from_be_bytes([header[0], header[1]]);
     let msg_len = u32::from_be_bytes([header[2], header[3], header[4], header[5]]) as usize;
@@ -561,10 +548,7 @@ mod tests {
             0x55, 0x0e, 0x84, 0x00, 0xe2, 0x9b, 0x41, 0xd4, 0xa7, 0x16, 0x44, 0x66, 0x55, 0x44, 0x00, 0x00,
         ];
         assert_eq!(parse_api_key_uuid(dashed).unwrap(), expected);
-        assert_eq!(
-            parse_api_key_uuid("550E8400E29B41D4A716446655440000").unwrap(),
-            expected
-        );
+        assert_eq!(parse_api_key_uuid("550E8400E29B41D4A716446655440000").unwrap(), expected);
         assert_eq!(
             parse_api_key_uuid("  550e8400-e29b-41d4-a716-446655440000  ").unwrap(),
             expected

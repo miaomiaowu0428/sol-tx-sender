@@ -225,11 +225,7 @@ impl FlashBlockQuic {
     }
 
     fn load_connection(&self) -> Connection {
-        self.inner
-            .connection
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+        self.inner.connection.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// 真正重连：握手 + AUTH + 写回。调用方需持有重连锁。
@@ -240,12 +236,9 @@ impl FlashBlockQuic {
             self.inner.host
         );
 
-        let connection = tokio::time::timeout(
-            CONNECT_TIMEOUT,
-            Self::handshake(&self.inner.endpoint, &self.inner.host),
-        )
-        .await
-        .map_err(|_| format!("reconnect timeout after {CONNECT_TIMEOUT:?}"))??;
+        let connection = tokio::time::timeout(CONNECT_TIMEOUT, Self::handshake(&self.inner.endpoint, &self.inner.host))
+            .await
+            .map_err(|_| format!("reconnect timeout after {CONNECT_TIMEOUT:?}"))??;
 
         tokio::time::timeout(AUTH_TIMEOUT, send_frame(&connection, TYPE_AUTH, &self.inner.api_key))
             .await
@@ -265,10 +258,7 @@ impl FlashBlockQuic {
             return Err("FlashBlock QUIC: 交易为空".to_string());
         }
         if wire_tx.len() > MAX_TX_SIZE {
-            return Err(format!(
-                "FlashBlock QUIC: 交易 {} 字节超过上限 {MAX_TX_SIZE}",
-                wire_tx.len()
-            ));
+            return Err(format!("FlashBlock QUIC: 交易 {} 字节超过上限 {MAX_TX_SIZE}", wire_tx.len()));
         }
         if wire_tx.len() > LEGACY_TX_SIZE {
             // 文档示例按 1232 卡；我们发 V1 时可能合法超过它，只告警。
@@ -314,10 +304,7 @@ impl FlashBlockQuic {
 
 /// 构造 rustls/quinn 的 client config（含 ALPN）。
 fn build_client_config() -> Result<quinn::ClientConfig, String> {
-    let insecure = matches!(
-        std::env::var("FLASHBLOCK_QUIC_INSECURE").as_deref(),
-        Ok("1") | Ok("true")
-    );
+    let insecure = matches!(std::env::var("FLASHBLOCK_QUIC_INSECURE").as_deref(), Ok("1") | Ok("true"));
     if insecure {
         warn!("[FlashBlockQuic] FLASHBLOCK_QUIC_INSECURE 已开启：跳过 TLS 证书校验（仅调试用）");
     }
@@ -374,14 +361,9 @@ pub fn encode_frame(kind: u8, payload: &[u8]) -> Result<Vec<u8>, String> {
 async fn send_frame(connection: &Connection, kind: u8, payload: &[u8]) -> Result<(), String> {
     let frame = encode_frame(kind, payload)?;
 
-    let mut send = connection
-        .open_uni()
-        .await
-        .map_err(|e| format!("open_uni: {e}"))?;
+    let mut send = connection.open_uni().await.map_err(|e| format!("open_uni: {e}"))?;
 
-    send.write_all(&frame)
-        .await
-        .map_err(|e| format!("write: {e}"))?;
+    send.write_all(&frame).await.map_err(|e| format!("write: {e}"))?;
     // FIN 必须：服务端靠 stream EOF 判断一帧结束。
     send.finish().map_err(|e| format!("finish: {e}"))?;
 
@@ -412,9 +394,7 @@ impl SendErr {
     /// - `open_uni` / `write` / `finish` 失败 → 连接级问题，重连可重试；
     /// - `peer stopped stream` / `stopped:` → 对端明确拒绝或状态未知，不重试。
     fn from_string(msg: String) -> Self {
-        let retryable = msg.starts_with("open_uni:")
-            || msg.starts_with("write:")
-            || msg.starts_with("finish:");
+        let retryable = msg.starts_with("open_uni:") || msg.starts_with("write:") || msg.starts_with("finish:");
         Self { msg, retryable }
     }
 }

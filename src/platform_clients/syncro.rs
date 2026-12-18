@@ -127,9 +127,7 @@ impl Syncro {
     pub fn regional_base(region: Region) -> &'static str {
         match region {
             Region::Amsterdam => SYNCRO_ENDPOINTS[1],
-            Region::NewYork | Region::SaltLakeCity | Region::LosAngeles | Region::Pittsburgh => {
-                SYNCRO_ENDPOINTS[2]
-            }
+            Region::NewYork | Region::SaltLakeCity | Region::LosAngeles | Region::Pittsburgh => SYNCRO_ENDPOINTS[2],
             Region::Frankfurt
             | Region::Frankfurt2
             | Region::London
@@ -337,19 +335,13 @@ mod tests {
             Syncro::regional_base(Region::Amsterdam),
             "http://ams3.sender.syncro.p2p.org:8080"
         );
-        assert_eq!(
-            Syncro::regional_base(Region::NewYork),
-            "http://us.sender.syncro.p2p.org:8080"
-        );
+        assert_eq!(Syncro::regional_base(Region::NewYork), "http://us.sender.syncro.p2p.org:8080");
         assert_eq!(
             Syncro::regional_base(Region::Frankfurt),
             "http://fra.sender.syncro.p2p.org:8080"
         );
         // 无 Syncro 机房的区域回退 Frankfurt
-        assert_eq!(
-            Syncro::regional_base(Region::Tokyo),
-            "http://fra.sender.syncro.p2p.org:8080"
-        );
+        assert_eq!(Syncro::regional_base(Region::Tokyo), "http://fra.sender.syncro.p2p.org:8080");
     }
 
     /// 公开/私有模式的最低 tip 与鉴权判定。

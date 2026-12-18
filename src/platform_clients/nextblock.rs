@@ -63,9 +63,7 @@ impl NextBlock {
     /// - `Unknown` → Frankfurt
     pub fn endpoint_for(region: Region) -> &'static str {
         match region {
-            Region::Frankfurt | Region::Frankfurt2 | Region::Limburg | Region::Lithuania => {
-                NEXTBLOCK_ENDPOINTS[0]
-            }
+            Region::Frankfurt | Region::Frankfurt2 | Region::Limburg | Region::Lithuania => NEXTBLOCK_ENDPOINTS[0],
             Region::Amsterdam => NEXTBLOCK_ENDPOINTS[1],
             Region::London | Region::Dublin => NEXTBLOCK_ENDPOINTS[2],
             Region::Singapore => NEXTBLOCK_ENDPOINTS[3],

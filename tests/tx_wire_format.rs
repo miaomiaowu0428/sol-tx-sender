@@ -14,7 +14,7 @@ use sol_tx_send::platform_clients::serialize_transaction_wire;
 use solana_sdk::{
     hash::Hash,
     instruction::{AccountMeta, Instruction},
-    message::{v0, v1, VersionedMessage},
+    message::{VersionedMessage, v0, v1},
     pubkey::Pubkey,
     signature::{Keypair, Signer},
     transaction::VersionedTransaction,
@@ -44,7 +44,11 @@ fn wire_v0_starts_with_short_vec_sig_count() {
     let bincode_bytes = bincode::serialize(&tx).expect("bincode serialize");
 
     println!("V0 wire    len = {}  head = {:02x?}", wire.len(), &wire[..10]);
-    println!("V0 bincode len = {}  head = {:02x?}", bincode_bytes.len(), &bincode_bytes[..10]);
+    println!(
+        "V0 bincode len = {}  head = {:02x?}",
+        bincode_bytes.len(),
+        &bincode_bytes[..10]
+    );
 
     // short_vec：1 个签名 → 第 0 字节是 0x01
     assert_eq!(wire[0], 1, "wire 第 0 字节应是 short_vec 签名数量（1 字节）");

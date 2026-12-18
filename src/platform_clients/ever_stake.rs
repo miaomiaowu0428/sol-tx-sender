@@ -55,13 +55,9 @@ impl EverStake {
     pub fn endpoint_for(region: Region) -> &'static str {
         match region {
             Region::Frankfurt | Region::Frankfurt2 => EVER_STAKE_ENDPOINTS[1],
-            Region::NewYork | Region::Pittsburgh | Region::LosAngeles | Region::SaltLakeCity => {
-                EVER_STAKE_ENDPOINTS[2]
-            }
+            Region::NewYork | Region::Pittsburgh | Region::LosAngeles | Region::SaltLakeCity => EVER_STAKE_ENDPOINTS[2],
             Region::Tokyo | Region::Singapore => EVER_STAKE_ENDPOINTS[3],
-            Region::Amsterdam | Region::London | Region::Dublin | Region::Limburg | Region::Lithuania => {
-                EVER_STAKE_ENDPOINTS[4]
-            }
+            Region::Amsterdam | Region::London | Region::Dublin | Region::Limburg | Region::Lithuania => EVER_STAKE_ENDPOINTS[4],
             Region::Unknown => EVER_STAKE_ENDPOINTS[1],
         }
     }

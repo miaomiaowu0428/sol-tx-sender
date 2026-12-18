@@ -65,15 +65,9 @@ impl Blockrazor {
     pub fn endpoint_for(region: Region) -> &'static str {
         match region {
             Region::Frankfurt | Region::Frankfurt2 => BLOCKRAZOR_ENDIPOINTS[0],
-            Region::NewYork | Region::Pittsburgh | Region::LosAngeles | Region::SaltLakeCity => {
-                BLOCKRAZOR_ENDIPOINTS[1]
-            }
+            Region::NewYork | Region::Pittsburgh | Region::LosAngeles | Region::SaltLakeCity => BLOCKRAZOR_ENDIPOINTS[1],
             Region::Tokyo | Region::Singapore => BLOCKRAZOR_ENDIPOINTS[2],
-            Region::Amsterdam
-            | Region::London
-            | Region::Dublin
-            | Region::Limburg
-            | Region::Lithuania => BLOCKRAZOR_ENDIPOINTS[3],
+            Region::Amsterdam | Region::London | Region::Dublin | Region::Limburg | Region::Lithuania => BLOCKRAZOR_ENDIPOINTS[3],
             Region::Unknown => BLOCKRAZOR_ENDIPOINTS[0],
         }
     }

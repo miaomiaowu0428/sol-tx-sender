@@ -100,14 +100,8 @@ impl Temporal {
     pub fn endpoint_for(region: Region) -> &'static str {
         match region {
             Region::Frankfurt | Region::Frankfurt2 => TEMPORAL_ENDPOINT[5],
-            Region::Amsterdam
-            | Region::London
-            | Region::Dublin
-            | Region::Limburg
-            | Region::Lithuania => TEMPORAL_ENDPOINT[4],
-            Region::NewYork | Region::LosAngeles | Region::Pittsburgh | Region::SaltLakeCity => {
-                TEMPORAL_ENDPOINT[3]
-            }
+            Region::Amsterdam | Region::London | Region::Dublin | Region::Limburg | Region::Lithuania => TEMPORAL_ENDPOINT[4],
+            Region::NewYork | Region::LosAngeles | Region::Pittsburgh | Region::SaltLakeCity => TEMPORAL_ENDPOINT[3],
             Region::Tokyo => TEMPORAL_ENDPOINT[1],
             Region::Singapore => TEMPORAL_ENDPOINT[2],
             Region::Unknown => TEMPORAL_ENDPOINT[5],
@@ -149,21 +143,14 @@ impl Temporal {
     ///
     /// 端点常量自带结尾 `/`，这里统一去掉再拼，避免出现 `//api/...`。
     pub fn batch_url(&self) -> String {
-        format!(
-            "{}/api/sendBatch?c={}",
-            self.endpoint.trim_end_matches('/'),
-            self.token
-        )
+        format!("{}/api/sendBatch?c={}", self.endpoint.trim_end_matches('/'), self.token)
     }
 
     /// 是否强制走老 JSON-RPC 路径（`TEMPORAL_JSON_RPC=1`）。
     ///
     /// 用途：万一 `/api/sendBatch` 在某个区域不可用/行为异常，不用改代码就能退回。
     pub fn force_json_rpc() -> bool {
-        matches!(
-            std::env::var("TEMPORAL_JSON_RPC").as_deref(),
-            Ok("1") | Ok("true")
-        )
+        matches!(std::env::var("TEMPORAL_JSON_RPC").as_deref(), Ok("1") | Ok("true"))
     }
 
     /// 单笔交易的字节上限：V1 是 4096，其余（legacy/v0）是 1232。

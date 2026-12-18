@@ -1,5 +1,5 @@
-use solana_compute_budget_interface::ComputeBudgetInstruction;
 use base64::Engine;
+use solana_compute_budget_interface::ComputeBudgetInstruction;
 use solana_sdk::message::AddressLookupTableAccount;
 use solana_sdk::transaction::VersionedTransaction;
 use solana_system_interface::instruction::advance_nonce_account;
@@ -610,23 +610,14 @@ mod keep_alive_tests {
         let targets = keep_alive_targets();
 
         for ep in astralane::Astralane::endpoints_for(*REGION) {
-            assert!(
-                targets.iter().any(|t| t.url == ep),
-                "Astralane 缺少扇出入口保活: {ep}"
-            );
+            assert!(targets.iter().any(|t| t.url == ep), "Astralane 缺少扇出入口保活: {ep}");
         }
         for base in landx::LandX::endpoints_for(*REGION) {
             let want = format!("{base}/ping");
-            assert!(
-                targets.iter().any(|t| t.url == want),
-                "LandX 缺少扇出入口保活: {want}"
-            );
+            assert!(targets.iter().any(|t| t.url == want), "LandX 缺少扇出入口保活: {want}");
         }
         for base in nodeone::NodeOne::endpoints_for(*REGION) {
-            assert!(
-                targets.iter().any(|t| t.url == base),
-                "NodeOne 缺少扇出入口保活: {base}"
-            );
+            assert!(targets.iter().any(|t| t.url == base), "NodeOne 缺少扇出入口保活: {base}");
         }
     }
 
@@ -641,10 +632,7 @@ mod keep_alive_tests {
 
         let targets = keep_alive_targets();
         for ep in &submit {
-            assert!(
-                targets.iter().any(|t| t.url == *ep),
-                "保活与提交 origin 不一致，缺 {ep}"
-            );
+            assert!(targets.iter().any(|t| t.url == *ep), "保活与提交 origin 不一致，缺 {ep}");
         }
     }
 
@@ -736,7 +724,10 @@ mod region_fallback_tests {
         use Region::*;
 
         // FlashBlock 没有东京/新加坡以外的亚洲机房，东京不能回退到纽约。
-        assert_eq!(flash_block::FlashBlock::endpoint_for(Tokyo), flash_block::FlashBlock::endpoint_for(Singapore));
+        assert_eq!(
+            flash_block::FlashBlock::endpoint_for(Tokyo),
+            flash_block::FlashBlock::endpoint_for(Singapore)
+        );
 
         // Blockrazor 没有欧洲站点（除 FRA/AMS），立陶宛应回退到荷兰而非美洲。
         assert_eq!(
@@ -1031,8 +1022,8 @@ pub trait BuildV1Tx {
     where
         Self: Sync + Send + Sized + Display + SendTx + BuildTx,
     {
-        use solana_sdk::message::v1::Message as V1Message;
         use solana_sdk::message::VersionedMessage;
+        use solana_sdk::message::v1::Message as V1Message;
         log_time!("build V1 transaction", {
             let t_all = std::time::Instant::now();
             let hash = *nonce.hash();
@@ -1077,8 +1068,7 @@ pub trait BuildV1Tx {
             let ix_dur = t_ix.elapsed();
 
             let t_compile = std::time::Instant::now();
-            let message =
-                V1Message::try_compile_with_config(&payer, &instructions, hash, config.to_transaction_config())?;
+            let message = V1Message::try_compile_with_config(&payer, &instructions, hash, config.to_transaction_config())?;
             let compile_dur = t_compile.elapsed();
 
             let message = VersionedMessage::V1(message);
@@ -1146,8 +1136,8 @@ pub trait BuildV1Tx {
     where
         Self: Sync + Send + Sized + Display + SendTx + BuildTx,
     {
-        use solana_sdk::message::v1::Message as V1Message;
         use solana_sdk::message::VersionedMessage;
+        use solana_sdk::message::v1::Message as V1Message;
         log_time!("build multisig V1 transaction", {
             if signers.is_empty() {
                 return Err("build_multisig_v1_tx: signers is empty".into());
@@ -1183,8 +1173,7 @@ pub trait BuildV1Tx {
             }
             instructions.extend(ixs.iter().cloned());
 
-            let message =
-                V1Message::try_compile_with_config(&payer, &instructions, hash, config.to_transaction_config())?;
+            let message = V1Message::try_compile_with_config(&payer, &instructions, hash, config.to_transaction_config())?;
             let transaction = VersionedTransaction::try_new(VersionedMessage::V1(message), signers)?;
             let sig = transaction.signatures[0];
             // 与单签版同一份一行式日志（tip / gas / sig 同行，方便 rg）
@@ -1347,11 +1336,7 @@ fn test_build_v1_tx_uses_config_not_compute_budget_ix() {
     let nonce = HashParam::Blockhash(Hash::new_from_array([9u8; 32]));
 
     // 一条用户指令（System transfer）
-    let ix = solana_system_interface::instruction::transfer(
-        &signer.pubkey(),
-        &Pubkey::new_unique(),
-        1,
-    );
+    let ix = solana_system_interface::instruction::transfer(&signer.pubkey(), &Pubkey::new_unique(), 1);
 
     let config = V1TxConfig {
         compute_unit_limit: Some(200_000),
@@ -1401,10 +1386,10 @@ fn test_build_v1_tx_uses_config_not_compute_budget_ix() {
 fn test_v1_accepts_larger_than_v0_limit() {
     use crate::platform_clients::ever_stake::EverStake;
     use solana_sdk::hash::Hash;
+    use solana_sdk::instruction::AccountMeta;
     use solana_sdk::instruction::Instruction;
     use solana_sdk::pubkey::Pubkey;
     use solana_sdk::signature::Keypair;
-    use solana_sdk::instruction::AccountMeta;
 
     let sender = EverStake::new();
     let signer = std::sync::Arc::new(Keypair::new());
@@ -1434,11 +1419,7 @@ fn test_v1_accepts_larger_than_v0_limit() {
     // 序列化后应超过旧的 1232 上限
     // ⚠️ 用 wire 格式度量（bincode 会因长度前缀差异给出错误的大小）
     let bytes = serialize_transaction_wire(&envelope.tx.tx).expect("wire serialize");
-    assert!(
-        bytes.len() > 1232,
-        "该交易应超过 V0 上限，实际 {} 字节",
-        bytes.len()
-    );
+    assert!(bytes.len() > 1232, "该交易应超过 V0 上限，实际 {} 字节", bytes.len());
     assert!(bytes.len() <= 4096, "不应超过 V1 上限，实际 {} 字节", bytes.len());
 
     // Astralane QUIC 客户端靠首字节 0x81 判定 V1，并据此放行到 4096 字节。
@@ -1676,8 +1657,8 @@ impl BundleBuilderV1 {
         config: V1TxConfig,
         memo: Option<Vec<&str>>,
     ) -> Result<Self, BundleError<Self>> {
-        use solana_sdk::message::v1::Message as V1Message;
         use solana_sdk::message::VersionedMessage;
+        use solana_sdk::message::v1::Message as V1Message;
         use solana_sdk::transaction::VersionedTransaction;
 
         if self.is_full() {
@@ -1722,8 +1703,7 @@ impl BundleBuilderV1 {
 
         instructions.extend(ixs.iter().cloned());
 
-        let message = match V1Message::try_compile_with_config(&payer, &instructions, hash, config.to_transaction_config())
-        {
+        let message = match V1Message::try_compile_with_config(&payer, &instructions, hash, config.to_transaction_config()) {
             Ok(m) => m,
             Err(e) => {
                 return Err(BundleError {

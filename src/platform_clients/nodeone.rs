@@ -73,10 +73,7 @@ pub const NODEONE_HOSTS: &[&str] = &[
 ];
 
 /// **同城多机器**：法兰克福有 `fra` + `fra2` 两台（不同机器），其余城市单台。
-pub const NODEONE_CITY_GROUPS: &[(&str, &[&str])] = &[(
-    "fra.node1.me",
-    &["fra.node1.me", "fra2.node1.me"],
-)];
+pub const NODEONE_CITY_GROUPS: &[(&str, &[&str])] = &[("fra.node1.me", &["fra.node1.me", "fra2.node1.me"])];
 
 /// 取某个 host 所在城市的全部机器（没有分组返回空切片）。
 pub fn city_group(host: &str) -> &'static [&'static str] {
@@ -114,9 +111,7 @@ impl NodeOne {
     /// - `Unknown` → Frankfurt
     pub fn endpoint_for(region: Region) -> &'static str {
         match region {
-            Region::NewYork | Region::Pittsburgh | Region::LosAngeles | Region::SaltLakeCity => {
-                NODEONE_ENDPOINT[0]
-            }
+            Region::NewYork | Region::Pittsburgh | Region::LosAngeles | Region::SaltLakeCity => NODEONE_ENDPOINT[0],
             Region::Amsterdam | Region::Limburg | Region::Lithuania => NODEONE_ENDPOINT[1],
             Region::Frankfurt => NODEONE_ENDPOINT[2],
             Region::London => NODEONE_ENDPOINT[3],
@@ -310,26 +305,11 @@ mod tests {
     /// 法兰克福同城的两台机器（fra + fra2）必须能被 `region` 扇出同时选中。
     #[test]
     fn frankfurt_city_group_has_two_machines() {
-        let list = crate::platform_clients::resolve_host_fanout(
-            "fra.node1.me",
-            NODEONE_HOSTS,
-            city_group,
-            "region",
-        )
-        .unwrap();
-        assert_eq!(
-            list,
-            vec!["fra.node1.me".to_string(), "fra2.node1.me".to_string()]
-        );
+        let list = crate::platform_clients::resolve_host_fanout("fra.node1.me", NODEONE_HOSTS, city_group, "region").unwrap();
+        assert_eq!(list, vec!["fra.node1.me".to_string(), "fra2.node1.me".to_string()]);
 
         // 单机房城市扇出后仍然只有自己
-        let ams = crate::platform_clients::resolve_host_fanout(
-            "ams.node1.me",
-            NODEONE_HOSTS,
-            city_group,
-            "region",
-        )
-        .unwrap();
+        let ams = crate::platform_clients::resolve_host_fanout("ams.node1.me", NODEONE_HOSTS, city_group, "region").unwrap();
         assert_eq!(ams, vec!["ams.node1.me".to_string()]);
     }
 
@@ -339,10 +319,7 @@ mod tests {
         let eps = NodeOne::endpoints_for(Region::Frankfurt);
         assert!(!eps.is_empty());
         for ep in &eps {
-            assert!(
-                ep.starts_with("http://") || ep.starts_with("https://"),
-                "{ep}"
-            );
+            assert!(ep.starts_with("http://") || ep.starts_with("https://"), "{ep}");
             assert!(ep.contains("node1.me"), "{ep}");
         }
         assert_eq!(eps[0], format!("{}://fra.node1.me", NodeOne::scheme()));
@@ -361,39 +338,15 @@ mod tests {
     /// 8 个接入点按区域一一对应。
     #[test]
     fn test_endpoint_per_region() {
-        assert_eq!(
-            NodeOne::endpoint_for(Region::NewYork),
-            "https://ny.node1.me"
-        );
-        assert_eq!(
-            NodeOne::endpoint_for(Region::Amsterdam),
-            "https://ams.node1.me"
-        );
-        assert_eq!(
-            NodeOne::endpoint_for(Region::Frankfurt),
-            "https://fra.node1.me"
-        );
-        assert_eq!(
-            NodeOne::endpoint_for(Region::London),
-            "https://lon.node1.me"
-        );
+        assert_eq!(NodeOne::endpoint_for(Region::NewYork), "https://ny.node1.me");
+        assert_eq!(NodeOne::endpoint_for(Region::Amsterdam), "https://ams.node1.me");
+        assert_eq!(NodeOne::endpoint_for(Region::Frankfurt), "https://fra.node1.me");
+        assert_eq!(NodeOne::endpoint_for(Region::London), "https://lon.node1.me");
         assert_eq!(NodeOne::endpoint_for(Region::Tokyo), "https://tk.node1.me");
-        assert_eq!(
-            NodeOne::endpoint_for(Region::Singapore),
-            "https://sgp.node1.me"
-        );
-        assert_eq!(
-            NodeOne::endpoint_for(Region::Frankfurt2),
-            "https://fra2.node1.me"
-        );
-        assert_eq!(
-            NodeOne::endpoint_for(Region::Dublin),
-            "https://dub.node1.me"
-        );
+        assert_eq!(NodeOne::endpoint_for(Region::Singapore), "https://sgp.node1.me");
+        assert_eq!(NodeOne::endpoint_for(Region::Frankfurt2), "https://fra2.node1.me");
+        assert_eq!(NodeOne::endpoint_for(Region::Dublin), "https://dub.node1.me");
         // 无 Node1 机房的区域回退到 New York
-        assert_eq!(
-            NodeOne::endpoint_for(Region::LosAngeles),
-            "https://ny.node1.me"
-        );
+        assert_eq!(NodeOne::endpoint_for(Region::LosAngeles), "https://ny.node1.me");
     }
 }
