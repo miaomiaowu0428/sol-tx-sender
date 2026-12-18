@@ -10,13 +10,36 @@
 //! 日志格式保持与 `utils::log_time!` 一致（`[timeit] <label> cost <ms> ms`），
 //! 只是打印时机从“拿到完整响应之后”提前到“最后一帧被 hyper 取走时”。
 
+use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Instant;
 
 use bytes::Bytes;
 use http_body::{Body, Frame, SizeHint};
 use http_body_util::Full;
+
+/// 发送耗时回调：参数是毫秒。
+pub type SendTimingHook = Arc<dyn Fn(u64) + Send + Sync>;
+
+tokio::task_local! {
+    static CURRENT_SEND_TIMING_HOOK: Option<SendTimingHook>;
+}
+
+/// 在本次异步任务内挂一个发送耗时回调；之后 HTTP body 被取走时会触发它。
+pub async fn with_send_timing_hook<F: Future>(hook: Option<SendTimingHook>, fut: F) -> F::Output {
+    CURRENT_SEND_TIMING_HOOK.scope(hook, fut).await
+}
+
+/// 把一次发送耗时上报给当前 task-local 回调（没有回调就是空操作）。
+pub fn report_send_ms(ms: u64) {
+    let _ = CURRENT_SEND_TIMING_HOOK.try_with(|hook| {
+        if let Some(hook) = hook {
+            hook(ms);
+        }
+    });
+}
 
 /// 包住单块请求 body，在最后一帧被 poll 时打印一次发送耗时。
 pub struct TimedBody {
@@ -41,7 +64,9 @@ impl TimedBody {
             return;
         }
         self.logged = true;
-        let ms = self.start.elapsed().as_secs_f64() * 1000.0;
+        let elapsed = self.start.elapsed();
+        let ms = elapsed.as_secs_f64() * 1000.0;
+        report_send_ms(elapsed.as_millis() as u64);
         log::info!("[timeit] {} cost {:.3} ms", self.label, ms);
     }
 }

@@ -3,6 +3,9 @@ name = "sol-tx-send"
 version = "0.2.0-alpha.0"
 edition = "2024"
 
+[features]
+test-support = []
+
 [dependencies]
 # foldhash::fast 作为默认 hasher（hashbrown::DefaultHashBuilder）
 hashbrown = { version = "0.15.5", features = ["serde"] }
