@@ -39,19 +39,9 @@ impl fmt::Display for Astralane {
     }
 }
 
-/// Astralane sendBundle 响应结构体
-#[derive(Debug, serde::Deserialize)]
-struct AstralaneSendBundleResponse {
-    pub _jsonrpc: Option<String>,
-    pub result: Option<Vec<String>>,
-    pub error: Option<serde_json::Value>,
-    pub _id: Option<u64>,
-}
-
 use log::info;
 use rand::seq::IndexedRandom;
 use reqwest::Client;
-use serde_json::json;
 use std::sync::Arc;
 
 use crate::platform_clients::{BuildTx, TxExt};
@@ -217,6 +207,30 @@ impl Astralane {
         Self::submit_url_for(self.primary())
     }
 
+    /// 拼接 IrisB 二进制提交 URL：
+    /// `<base>/irisb?api-key=...&method=sendTransaction|sendBatch&swqos-only=false&mev-protect=false`。
+    ///
+    /// 官方文档要求 `api-key` / `method` 必须放在 URI query 里；body 为裸 wire 字节，
+    /// 不做 base64 编码（见 docs/astralane.md「Send in Binary」）。
+    pub fn irisb_url_for(endpoint: &str, method: &str, api_key: &str) -> String {
+        let (path, preset_query) = match endpoint.split_once('?') {
+            Some((path, query)) => (path, Some(query)),
+            None => (endpoint, None),
+        };
+        let base = path.strip_suffix("/iris").unwrap_or(path);
+        let mut query = format!("api-key={api_key}&method={method}&{SUBMIT_URL_QUERY}");
+        if let Some(q) = preset_query.filter(|q| !q.is_empty()) {
+            query.push('&');
+            query.push_str(q);
+        }
+        format!("{base}/irisb?{query}")
+    }
+
+    /// 本实例主入口的 IrisB 提交 URL。
+    pub fn irisb_url(&self, method: &str) -> String {
+        Self::irisb_url_for(self.primary(), method, &self.auth_token)
+    }
+
     /// 主入口（列表第一个）。
     pub fn primary(&self) -> &str {
         self.endpoints.first().map(|s| s.as_str()).unwrap_or("")
@@ -345,9 +359,7 @@ impl crate::platform_clients::BundleSender for Astralane {
         }
 
         let start = std::time::Instant::now();
-        let primary = self.primary();
-        let base = primary.strip_suffix("/iris").unwrap_or(primary);
-        let url = format!("{base}/irisb?api-key={}&method=sendBatch&{SUBMIT_URL_QUERY}", self.auth_token);
+        let url = self.irisb_url("sendBatch");
         let body = crate::http_timing::tracked_body("astralane irisb send: ", start, body);
         let response = self
             .http_client
@@ -379,168 +391,81 @@ impl crate::platform_clients::BundleSender for Astralane {
 #[async_trait::async_trait]
 impl crate::platform_clients::SendTx for Astralane {
     async fn send_tx(&self, tx: &VersionedTransaction) -> Result<(), String> {
-        {
-            let tx_base64 = tx.to_base64().map_err(|e| e.to_string())?;
-            let req_json = json!({
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "sendTransaction",
-                "params": [
-                    tx_base64,
-                    {
-                        "encoding": "base64",
-                        "skipPreflight": true,
-                    },
-                    // ⚠️ 必须 false：true 会把路由收敛到受保护的私有子集（分支更少）。
-                    { "mevProtect": false }
-                ],
-            });
-            let req_bytes = serde_json::to_vec(&req_json).map_err(|e| format!("serde_json error: {e}"))?;
-            // 并发打到所有入口：**同一份 tx_base64**（同一签名）。
-            // 只要有一个入口 2xx 就算发出去了；全失败才返回错误。
-            //
-            // ⚠️ 这里用 JoinSet::spawn 起子任务，而 task-local 不会跨 tokio::spawn
-            // 继承。必须把 send 计时回调显式带进去，否则每个入口的 HTTP body
-            // 打点都会丢失，trace 只能记成「等所有入口都响应完」的 fallback 耗时。
-            let timing_hook = crate::http_timing::current_send_timing_hook();
-            let mut set = tokio::task::JoinSet::new();
-            for endpoint in &self.endpoints {
-                let client = self.http_client.clone();
-                let url = Self::submit_url_for(endpoint);
-                let key = self.auth_token.clone();
-                let body = req_bytes.clone();
-                let label = endpoint.clone();
-                let hook = timing_hook.clone();
-                set.spawn(async move {
-                    // body 必须在 hook scope 内创建：TimedBody 会在创建时把回调
-                    // 固定在 body 上，随后 hyper 在自己的后台连接任务里 poll body。
-                    let res = crate::http_timing::with_send_timing_hook(hook, async move {
-                        let start = std::time::Instant::now();
-                        client
-                            .post(&url)
-                            .header("Content-Type", "application/json")
-                            .header("api-key", key.as_str())
-                            .body(crate::http_timing::tracked_body("astralane send: ", start, body))
-                            .send()
-                            .await
-                    })
-                    .await;
-                    match res {
-                        Ok(resp) => {
-                            let status = resp.status();
-                            let text = resp.text().await.unwrap_or_default();
-                            (label, status.is_success(), format!("HTTP {status} {text}"))
-                        }
-                        Err(e) => (label, false, format!("send error: {e}")),
+        // IrisB 二进制单笔：POST /irisb?api-key=...&method=sendTransaction
+        // body 直接是 wire 字节（wincode），不做 base64 编码。
+        let tx_bytes = crate::platform_clients::serialize_transaction_wire(tx)?;
+        // 并发打到所有入口：**同一份 wire bytes**（同一签名）。
+        // 只要有一个入口 2xx 就算发出去了；全失败才返回错误。
+        //
+        // ⚠️ 这里用 JoinSet::spawn 起子任务，而 task-local 不会跨 tokio::spawn
+        // 继承。必须把 send 计时回调显式带进去，否则每个入口的 HTTP body
+        // 打点都会丢失，trace 只能记成「等所有入口都响应完」的 fallback 耗时。
+        let timing_hook = crate::http_timing::current_send_timing_hook();
+        let mut set = tokio::task::JoinSet::new();
+        for endpoint in &self.endpoints {
+            let client = self.http_client.clone();
+            let url = Self::irisb_url_for(endpoint, "sendTransaction", &self.auth_token);
+            let body = tx_bytes.clone();
+            let label = endpoint.clone();
+            let hook = timing_hook.clone();
+            set.spawn(async move {
+                // body 必须在 hook scope 内创建：TimedBody 会在创建时把回调
+                // 固定在 body 上，随后 hyper 在自己的后台连接任务里 poll body。
+                let res = crate::http_timing::with_send_timing_hook(hook, async move {
+                    let start = std::time::Instant::now();
+                    client
+                        .post(&url)
+                        .header("Content-Type", "application/octet-stream")
+                        .body(crate::http_timing::tracked_body("astralane irisb send: ", start, body))
+                        .send()
+                        .await
+                })
+                .await;
+                match res {
+                    Ok(resp) => {
+                        let status = resp.status();
+                        let text = resp.text().await.unwrap_or_default();
+                        (label, status.is_success(), format!("HTTP {status} {text}"))
                     }
-                });
-            }
-
-            let mut ok = 0usize;
-            let mut errors: Vec<String> = Vec::new();
-            while let Some(joined) = set.join_next().await {
-                match joined {
-                    Ok((label, success, detail)) => {
-                        if success {
-                            ok += 1;
-                            info!("[astralane/send_tx] {label} ok: {detail}");
-                        } else {
-                            log::warn!("[astralane/send_tx] {label} failed: {detail}");
-                            errors.push(format!("{label}: {detail}"));
-                        }
-                    }
-                    Err(e) => errors.push(format!("task join error: {e}")),
+                    Err(e) => (label, false, format!("send error: {e}")),
                 }
-            }
-
-            if ok == 0 {
-                return Err(format!(
-                    "all {} endpoint(s) failed: {}",
-                    self.endpoints.len(),
-                    errors.join(" | ")
-                ));
-            }
-            Ok(())
+            });
         }
+
+        let mut ok = 0usize;
+        let mut errors: Vec<String> = Vec::new();
+        while let Some(joined) = set.join_next().await {
+            match joined {
+                Ok((label, success, detail)) => {
+                    if success {
+                        ok += 1;
+                        info!("[astralane/send_tx] {label} ok: {detail}");
+                    } else {
+                        log::warn!("[astralane/send_tx] {label} failed: {detail}");
+                        errors.push(format!("{label}: {detail}"));
+                    }
+                }
+                Err(e) => errors.push(format!("task join error: {e}")),
+            }
+        }
+
+        if ok == 0 {
+            return Err(format!(
+                "all {} endpoint(s) failed: {}",
+                self.endpoints.len(),
+                errors.join(" | ")
+            ));
+        }
+        Ok(())
     }
 }
 
 #[async_trait::async_trait]
 impl crate::platform_clients::SendBundle for Astralane {
     async fn send_bundle(&self, txs: &[VersionedTransaction]) -> Result<Vec<Signature>, String> {
-        let start = std::time::Instant::now();
-        // 将所有交易序列化并 base64 编码
-        let mut encoded_txs = Vec::with_capacity(txs.len());
-        let mut sigs: Vec<Signature> = Vec::with_capacity(txs.len());
-        for tx in txs {
-            let encode_tx = match crate::platform_clients::serialize_transaction_wire_base64(tx) {
-                Ok(s) => s,
-                Err(e) => return Err(format!("wire serialize error: {e}")),
-            };
-            encoded_txs.push(encode_tx);
-            sigs.push(tx.sig());
-        }
-
-        let request_body = match serde_json::to_string(&json!({
-            "id": 1,
-            "jsonrpc": "2.0",
-            "method": "sendBundle",
-            "params": [
-                encoded_txs,
-                {
-                    "encoding": "base64",
-                    // ⚠️ 必须 false，理由同 send_tx：收敛路由 = 减少分支。
-                    "mevProtect": false,
-                    "revertProtection": false
-                }
-            ]
-        })) {
-            Ok(body) => body,
-            Err(e) => return Err(format!("serde_json error: {}", e)),
-        };
-
-        let res = self
-            .http_client
-            .post(&self.submit_url())
-            .header("Content-Type", "application/json")
-            .header("api-key", self.auth_token.as_str())
-            .body(crate::http_timing::tracked_body(
-                "astralane bundle send: ",
-                start,
-                request_body,
-            ))
-            .send()
-            .await;
-
-        let response = match res {
-            Ok(resp) => match resp.text().await {
-                Ok(text) => text,
-                Err(e) => {
-                    return Err(format!("response text error: {}", e));
-                }
-            },
-            Err(e) => {
-                log::error!("[astralane/send_bundle] send error: {:?}", e);
-                return Err(format!("send error: {}", e));
-            }
-        };
-
-        log::info!("astralane raw response: {:?}", response);
-
-        // 尝试用结构体解析响应
-        match serde_json::from_str::<AstralaneSendBundleResponse>(&response) {
-            Ok(resp_obj) => {
-                if let Some(result) = resp_obj.result {
-                    log::info!("astralane bundle signatures: {:?}", result);
-                    Ok(sigs)
-                } else if let Some(err) = resp_obj.error {
-                    Err(format!("astralane error: {}", err))
-                } else {
-                    Err(format!("astralane unknown response: {}", response))
-                }
-            }
-            Err(e) => Err(format!("astralane response parse error: {}, raw: {}", e, response)),
-        }
+        // 与 BundleBuilder 的 BundleSender 实现共用同一套 IrisB sendBatch
+        // 二进制协议：[u16 BE len][wire tx]...，不做 base64。
+        <Self as crate::platform_clients::BundleSender>::send_bundle(self, txs).await
     }
 }
 
@@ -595,6 +520,32 @@ mod tests {
         assert!(url.starts_with("http://fr.gateway.astralane.io/iris?"), "{url}");
         // api-key 走请求头，不能出现在 URL 里
         assert!(!url.contains("api-key"), "{url}");
+    }
+
+    /// IrisB 二进制 URL：必须带 `api-key` / `method` query，且仍显式关闭两个路由开关。
+    #[test]
+    fn irisb_url_has_required_query_and_binary_path() {
+        let c = Astralane::init_with("test-key", Region::Frankfurt);
+        let url = c.irisb_url("sendTransaction");
+        assert!(url.starts_with("http://fr.gateway.astralane.io/irisb?"), "{url}");
+        assert!(url.contains("api-key=test-key"), "{url}");
+        assert!(url.contains("method=sendTransaction"), "{url}");
+        assert!(url.contains("swqos-only=false"), "{url}");
+        assert!(url.contains("mev-protect=false"), "{url}");
+        assert!(!url.contains("=true"), "{url}");
+        assert_eq!(url.matches('?').count(), 1, "{url}");
+
+        let batch = c.irisb_url("sendBatch");
+        assert!(batch.contains("method=sendBatch"), "{batch}");
+
+        let preset = Astralane::irisb_url_for(
+            "https://edge.astralane.io/iris?foo=1",
+            "sendTransaction",
+            "k",
+        );
+        assert_eq!(preset.matches('?').count(), 1, "{preset}");
+        assert!(preset.starts_with("https://edge.astralane.io/irisb?"), "{preset}");
+        assert!(preset.contains("foo=1"), "{preset}");
     }
 
     /// endpoint 自带 `?` 时用 `&` 拼接，不产生第二个 `?`。

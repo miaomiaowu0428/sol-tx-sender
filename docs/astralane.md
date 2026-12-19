@@ -48,10 +48,15 @@
 
 ### HTTP 调用
 
-- 单笔：`sendTransaction`（`skipPreflight: true`、`mevProtect: false`），
-  `api-key` 放在请求头。
-- Bundle：二进制 `IrisB sendBatch`，`POST /irisb?api-key=...&method=sendBatch`，
+单笔与 Bundle 都走 **IrisB 二进制端点**，body 直接是 Solana wire 字节，不做 base64：
+
+- 单笔：`POST /irisb?api-key=...&method=sendTransaction`，body 为裸 wire tx，
+  `Content-Type: application/octet-stream`。
+- Bundle：`POST /irisb?api-key=...&method=sendBatch`，
   body 为 `[u16 BE len][wire tx]...`。
+- `api-key` 与 `method` 必须放在 URI query；两个路由开关仍显式拼在 query 上
+  （见下节）。官方文档的 Rust 示例用 bincode 只是示意，本仓库统一用
+  `serialize_transaction_wire`（wincode，short_vec 长度前缀）。
 
 #### 路由开关：一律显式关闭
 
