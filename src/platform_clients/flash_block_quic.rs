@@ -42,6 +42,7 @@ use std::fmt;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
+use bytes::Bytes;
 use log::{info, warn};
 use quinn::crypto::rustls::QuicClientConfig;
 use quinn::{Connection, Endpoint, TransportConfig};
@@ -49,11 +50,11 @@ use rand::seq::IndexedRandom;
 use solana_sdk::pubkey::Pubkey;
 use solana_sdk::transaction::VersionedTransaction;
 use solana_tls_utils::SkipServerVerification;
-use utils::log_time;
 
 use crate::constants::REGION;
 use crate::platform_clients::flash_block::{FLASH_BLOCK_TIP_ACCOUNTS, FlashBlock};
 use crate::platform_clients::{PlatformName, Region, SendTx, serialize_transaction_wire};
+use crate::send_timing::SendTimer;
 
 /// FLQ1 的 QUIC 端口。
 pub const FLASHBLOCK_QUIC_PORT: u16 = 6888;
@@ -159,7 +160,7 @@ impl FlashBlockQuic {
             .await
             .map_err(|_| format!("connect timeout after {CONNECT_TIMEOUT:?} ({host}:{FLASHBLOCK_QUIC_PORT})"))??;
 
-        tokio::time::timeout(AUTH_TIMEOUT, send_frame(&connection, TYPE_AUTH, &api_key))
+        tokio::time::timeout(AUTH_TIMEOUT, send_frame(&connection, TYPE_AUTH, &api_key, None))
             .await
             .map_err(|_| format!("auth timeout after {AUTH_TIMEOUT:?}"))??;
 
@@ -240,7 +241,7 @@ impl FlashBlockQuic {
             .await
             .map_err(|_| format!("reconnect timeout after {CONNECT_TIMEOUT:?}"))??;
 
-        tokio::time::timeout(AUTH_TIMEOUT, send_frame(&connection, TYPE_AUTH, &self.inner.api_key))
+        tokio::time::timeout(AUTH_TIMEOUT, send_frame(&connection, TYPE_AUTH, &self.inner.api_key, None))
             .await
             .map_err(|_| format!("re-auth timeout after {AUTH_TIMEOUT:?}"))??;
 
@@ -254,6 +255,14 @@ impl FlashBlockQuic {
     /// 连接级失败（连接已断 / `open_uni` / `write` / `finish` 报错）会重连后重试一次；
     /// 对端 `STOP_SENDING`、超时等情况不重试（要么被明确拒绝，要么状态未知）。
     pub async fn submit_transaction(&self, wire_tx: &[u8]) -> Result<(), String> {
+        self.submit_transaction_inner(wire_tx, None).await
+    }
+
+    async fn submit_transaction_inner(
+        &self,
+        wire_tx: &[u8],
+        timer: Option<&SendTimer>,
+    ) -> Result<(), String> {
         if wire_tx.is_empty() {
             return Err("FlashBlock QUIC: 交易为空".to_string());
         }
@@ -270,12 +279,12 @@ impl FlashBlockQuic {
 
         let connection = self.ensure_connected().await?;
 
-        match self.try_submit(&connection, wire_tx).await {
+        match self.try_submit(&connection, wire_tx, timer).await {
             Ok(()) => Ok(()),
             Err(SendErr { msg, retryable }) if retryable => {
                 warn!("[FlashBlockQuic] 提交失败({msg})，重连后重试一次");
                 let connection = self.reconnect_now().await?;
-                self.try_submit(&connection, wire_tx)
+                self.try_submit(&connection, wire_tx, timer)
                     .await
                     .map_err(|e| format!("{}（重试后）", e.msg))
             }
@@ -284,8 +293,13 @@ impl FlashBlockQuic {
     }
 
     /// 单次提交：open_uni → write(frame) → finish → 等 FIN 确认。
-    async fn try_submit(&self, connection: &Connection, wire_tx: &[u8]) -> Result<(), SendErr> {
-        let fut = send_frame(connection, TYPE_SUBMIT, wire_tx);
+    async fn try_submit(
+        &self,
+        connection: &Connection,
+        wire_tx: &[u8],
+        timer: Option<&SendTimer>,
+    ) -> Result<(), SendErr> {
+        let fut = send_frame(connection, TYPE_SUBMIT, wire_tx, timer);
         tokio::time::timeout(SUBMIT_TIMEOUT, fut)
             .await
             .map_err(|_| SendErr::fatal(format!("submit timeout after {SUBMIT_TIMEOUT:?}（状态未知）")))?
@@ -358,14 +372,27 @@ pub fn encode_frame(kind: u8, payload: &[u8]) -> Result<Vec<u8>, String> {
 ///
 /// `stopped() == None` = 对端确认了字节 + FIN 且没发 `STOP_SENDING`。
 /// ⚠️ 这是**传输层**确认，不是应用层受理。
-async fn send_frame(connection: &Connection, kind: u8, payload: &[u8]) -> Result<(), String> {
+async fn send_frame(
+    connection: &Connection,
+    kind: u8,
+    payload: &[u8],
+    timer: Option<&SendTimer>,
+) -> Result<(), String> {
     let frame = encode_frame(kind, payload)?;
 
     let mut send = connection.open_uni().await.map_err(|e| format!("open_uni: {e}"))?;
 
-    send.write_all(&frame).await.map_err(|e| format!("write: {e}"))?;
+    // write_chunk 接受 Bytes，避免 quinn 在 write_all 内部再从 &[u8] 拷一份。
+    send.write_chunk(Bytes::from(frame))
+        .await
+        .map_err(|e| format!("write: {e}"))?;
     // FIN 必须：服务端靠 stream EOF 判断一帧结束。
     send.finish().map_err(|e| format!("finish: {e}"))?;
+    // 到这里字节 + FIN 已经交给 quinn，发送部分的计时到此为止；下面的
+    // stopped() 是在等对端确认，属于服务端/网络因素，不计入。
+    if let Some(timer) = timer {
+        timer.mark_sent();
+    }
 
     match send.stopped().await {
         Ok(None) => Ok(()),
@@ -420,18 +447,17 @@ impl fmt::Display for FlashBlockQuic {
 #[async_trait::async_trait]
 impl SendTx for FlashBlockQuic {
     async fn send_tx(&self, tx: &VersionedTransaction) -> Result<(), String> {
-        log_time!("flashblock quic send: ", {
-            // 必须发 wire 字节（不是 bincode、不是 base64）。
-            let bytes = serialize_transaction_wire(tx)?;
-            self.submit_transaction(&bytes).await?;
-            // ⚠️ 到这只说明 FIN 被传输层确认，不代表受理/上链。
-            info!(
-                "[FlashBlockQuic] {} 已提交（传输层确认，无应用回执）sig={}",
-                self.inner.host,
-                tx.signatures.first().map(|s| s.to_string()).unwrap_or_default()
-            );
-            Ok(())
-        })
+        let timer = SendTimer::start("flashblock quic send: ");
+        // 必须发 wire 字节（不是 bincode、不是 base64）。
+        let bytes = serialize_transaction_wire(tx)?;
+        self.submit_transaction_inner(&bytes, Some(&timer)).await?;
+        // ⚠️ 到这只说明 FIN 被传输层确认，不代表受理/上链。
+        info!(
+            "[FlashBlockQuic] {} 已提交（传输层确认，无应用回执）sig={}",
+            self.inner.host,
+            tx.signatures.first().map(|s| s.to_string()).unwrap_or_default()
+        );
+        Ok(())
     }
 }
 

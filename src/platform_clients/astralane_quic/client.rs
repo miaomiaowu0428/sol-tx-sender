@@ -24,6 +24,7 @@ use crate::constants::REGION;
 use crate::platform_clients::astralane::ASTRALANE_TIP_ACCOUNTS;
 use crate::platform_clients::astralane_quic::get_quic_endpoint;
 use crate::platform_clients::{PlatformName, Region, SendTx};
+use crate::send_timing::SendTimer;
 
 #[derive(Clone)]
 pub struct AstralaneQuic {
@@ -93,13 +94,16 @@ impl fmt::Display for AstralaneQuic {
 #[async_trait::async_trait]
 impl SendTx for AstralaneQuic {
     async fn send_tx(&self, tx: &VersionedTransaction) -> Result<(), String> {
+        let timer = SendTimer::start("astralane quic send: ");
         // 直接序列化为字节，QUIC 发送，无需 base64
         let tx_bytes = crate::platform_clients::serialize_transaction_wire(tx)?;
 
+        // 第三方 client 默认 SendCompletion::Queued：写完 + finish 就返回，不等对端确认。
         self.client
             .send_transaction(&tx_bytes)
             .await
             .map_err(|e| format!("Astralane QUIC send error: {}", e))?;
+        timer.mark_sent();
 
         let sig = tx.signatures[0];
         info!("[AstralaneQuic] Sent transaction signature: {}", sig);

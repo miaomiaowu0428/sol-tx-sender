@@ -45,6 +45,7 @@ use std::fmt;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
+use bytes::Bytes;
 use log::{info, warn};
 use quinn::crypto::rustls::QuicClientConfig;
 use quinn::{Connection, Endpoint, TransportConfig};
@@ -52,11 +53,11 @@ use rand::seq::IndexedRandom;
 use solana_sdk::pubkey::Pubkey;
 use solana_sdk::transaction::VersionedTransaction;
 use solana_tls_utils::SkipServerVerification;
-use utils::log_time;
 
 use crate::constants::REGION;
 use crate::platform_clients::nodeone::NODEONE_TIP_ACCOUNTS;
 use crate::platform_clients::{PlatformName, Region, SendTx, serialize_transaction_wire};
+use crate::send_timing::SendTimer;
 
 /// Node1 QUIC 端口（所有区域一致）。
 pub const NODEONE_QUIC_PORT: u16 = 16666;
@@ -316,14 +317,22 @@ impl NodeOneQuic {
     /// 已经 `finish()` 完再读响应失败的情况**不重试** —— 那种状态下无法确定服务端
     /// 是否已受理，宁可直接报错交给上层决策。
     pub async fn send_raw_transaction(&self, raw: &[u8]) -> Result<String, String> {
+        self.send_raw_transaction_inner(Bytes::from(raw.to_vec()), None).await
+    }
+
+    async fn send_raw_transaction_inner(
+        &self,
+        raw: Bytes,
+        timer: Option<&SendTimer>,
+    ) -> Result<String, String> {
         let connection = self.ensure_connected().await?;
 
-        match self.try_send(&connection, raw).await {
+        match self.try_send(&connection, &raw, timer).await {
             Ok(msg) => Ok(msg),
             Err(SendErr { msg, retryable }) if retryable => {
                 warn!("[NodeOneQuic] 发送失败({msg})，重连后重试一次");
                 let connection = self.reconnect_now().await?;
-                self.try_send(&connection, raw)
+                self.try_send(&connection, &raw, timer)
                     .await
                     .map_err(|e| format!("{}（重试后）", e.msg))
             }
@@ -332,18 +341,27 @@ impl NodeOneQuic {
     }
 
     /// 单次发送：open_bi → write → finish → 读响应帧。
-    async fn try_send(&self, connection: &Connection, raw: &[u8]) -> Result<String, SendErr> {
+    async fn try_send(
+        &self,
+        connection: &Connection,
+        raw: &Bytes,
+        timer: Option<&SendTimer>,
+    ) -> Result<String, SendErr> {
         let fut = async {
             let (mut send, mut recv) = connection
                 .open_bi()
                 .await
                 .map_err(|e| SendErr::retryable(format!("open_bi: {e}")))?;
 
-            send.write_all(raw)
+            send.write_chunk(raw.clone())
                 .await
                 .map_err(|e| SendErr::retryable(format!("write: {e}")))?;
             // 必须 finish：服务端靠 stream EOF 判断一笔请求结束。
             send.finish().map_err(|e| SendErr::retryable(format!("finish: {e}")))?;
+            // 到这里请求字节 + FIN 已经交给 quinn，发送计时至此；读响应属于对端因素。
+            if let Some(timer) = timer {
+                timer.mark_sent();
+            }
 
             // 到这里服务端可能已经受理，之后失败一律不重试。
             read_response(&mut recv).await.map_err(SendErr::fatal)
@@ -456,17 +474,16 @@ impl fmt::Display for NodeOneQuic {
 #[async_trait::async_trait]
 impl SendTx for NodeOneQuic {
     async fn send_tx(&self, tx: &VersionedTransaction) -> Result<(), String> {
-        log_time!("node1 quic send: ", {
-            // 统一走 wire 序列化：Legacy/V0 与文档的 bincode 等价，V1 只有它有正确字节。
-            let bytes = serialize_transaction_wire(tx)?;
-            match self.send_raw_transaction(&bytes).await {
-                Ok(msg) => {
-                    info!("[NodeOneQuic] {} 上链请求已受理: {}", self.inner.endpoint_addr, msg);
-                    Ok(())
-                }
-                Err(e) => Err(format!("NodeOneQuic send error: {e}")),
+        let timer = SendTimer::start("node1 quic send: ");
+        // 统一走 wire 序列化：Legacy/V0 与文档的 bincode 等价，V1 只有它有正确字节。
+        let bytes = Bytes::from(serialize_transaction_wire(tx)?);
+        match self.send_raw_transaction_inner(bytes, Some(&timer)).await {
+            Ok(msg) => {
+                info!("[NodeOneQuic] {} 上链请求已受理: {}", self.inner.endpoint_addr, msg);
+                Ok(())
             }
-        })
+            Err(e) => Err(format!("NodeOneQuic send error: {e}")),
+        }
     }
 }
 

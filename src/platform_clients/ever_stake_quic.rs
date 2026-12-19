@@ -1,3 +1,4 @@
+use bytes::Bytes;
 use log::info;
 use quinn::crypto::rustls::QuicClientConfig;
 use quinn::{Connection, Endpoint};
@@ -131,11 +132,13 @@ impl EverStakeQuic {
 
     // 核心逻辑：只管发字节，不关心内容
     pub async fn send_raw_transaction(&self, raw_tx: &[u8]) -> Result<(), String> {
-        // 如果你依然需要提取 signature 用于打印日志，可以只解析前 64 字节（Solana 签名在最前面）
-        // 或者直接跳过解析，只打印长度
+        self.send_raw_transaction_bytes(Bytes::from(raw_tx.to_vec())).await
+    }
 
+    async fn send_raw_transaction_bytes(&self, raw_tx: Bytes) -> Result<(), String> {
         let mut send_stream = self.connection.open_uni().await.map_err(|e| e.to_string())?;
-        send_stream.write_all(raw_tx).await.map_err(|e| e.to_string())?;
+        // write_chunk 直接收 Bytes，避免 quinn 从 &[u8] 再拷贝一次。
+        send_stream.write_chunk(raw_tx).await.map_err(|e| e.to_string())?;
         send_stream.finish().map_err(|e| e.to_string())?;
         Ok(())
     }
@@ -146,8 +149,8 @@ impl SendTx for EverStakeQuic {
     async fn send_tx(&self, tx: &VersionedTransaction) -> Result<(), String> {
         log_time!("ever stake quic send: ", {
             // 直接序列化为字节发送，无需 base64
-            let bytes = crate::platform_clients::serialize_transaction_wire(tx)?;
-            self.send_raw_transaction(&bytes)
+            let bytes = Bytes::from(crate::platform_clients::serialize_transaction_wire(tx)?);
+            self.send_raw_transaction_bytes(bytes)
                 .await
                 .map_err(|e| format!("Everstake Quic send error: {}", e))
         })
