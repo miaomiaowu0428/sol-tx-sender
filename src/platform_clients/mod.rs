@@ -1024,7 +1024,7 @@ pub trait BuildV1Tx {
     {
         use solana_sdk::message::VersionedMessage;
         use solana_sdk::message::v1::Message as V1Message;
-        log_time!("build V1 transaction", {
+        {
             let t_all = std::time::Instant::now();
             let hash = *nonce.hash();
             let payer = signer.pubkey();
@@ -1103,9 +1103,10 @@ pub trait BuildV1Tx {
             log_v1_build(self, ixs, tip, config, sig);
             let log_dur = t_log.elapsed();
 
-            // 诊断用：total 不含这条 timing 日志本身。
+            // 诊断用：total 不含这条 timing 日志本身。默认不开 debug，
+            // 热路径只保留上面一条 [v1-build] info（tip/gas/cu/sig 同行）。
             let total_dur = t_all.elapsed();
-            info!(
+            log::debug!(
                 "[v1-timing] ix={ix_dur:?} compile={compile_dur:?} serialize={serialize_dur:?} sign={sign_dur:?} log={log_dur:?} total={total_dur:?} msg_len={msg_len}"
             );
             Ok(TxEnvelope {
@@ -1118,7 +1119,7 @@ pub trait BuildV1Tx {
                 },
                 sender: self,
             })
-        })
+        }
     }
 
     /// 多签：`signers` 中第一个是 fee payer，其余为额外签名者。
