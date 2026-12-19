@@ -7,13 +7,12 @@ impl fmt::Display for NodeOne {
 use log::info;
 use rand::seq::IndexedRandom;
 use reqwest::Client;
-use serde_json::json;
 use std::sync::Arc;
 
 use solana_sdk::{pubkey, pubkey::Pubkey};
 
 use crate::constants::{HTTP_CLIENT, REGION};
-use crate::platform_clients::{PlatformName, Region, TxExt};
+use crate::platform_clients::{PlatformName, Region};
 use solana_sdk::transaction::VersionedTransaction;
 
 /// Node1 tip 地址（官方 24 个，随机选取以分散负载）。
@@ -169,6 +168,14 @@ impl NodeOne {
         self.endpoints.first().map(|s| s.as_str()).unwrap_or("")
     }
 
+    /// HTTP V2 原始二进制提交 URL：`<endpoint>/v2`。
+    ///
+    /// 官方文档：body 为 `serialize_transaction_wire` 产出的 Solana wire 字节，
+    /// `api-key` 走请求头。不要用 JSON-RPC 的 base64 包装。
+    pub fn v2_url_for(endpoint: &str) -> String {
+        format!("{}/v2", endpoint.trim_end_matches('/'))
+    }
+
     pub fn new() -> Self {
         NodeOne {
             endpoints: Self::endpoints_for(*REGION),
@@ -190,75 +197,61 @@ impl NodeOne {
 #[async_trait::async_trait]
 impl crate::platform_clients::SendTx for NodeOne {
     async fn send_tx(&self, tx: &VersionedTransaction) -> Result<(), String> {
-        {
-            let tx_base64 = tx.to_base64().map_err(|e| e.to_string())?;
-            // 同一份 tx_base64 并发打到所有入口（同签名）。
-            let body = json!({
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "sendTransaction",
-                "params": [
-                    tx_base64,
-                    { "encoding": "base64", "skipPreflight": true }
-                ],
-            });
-
-            let mut set = tokio::task::JoinSet::new();
-            for endpoint in &self.endpoints {
-                let client = self.http_client.clone();
-                let url = endpoint.clone();
-                let key = self.auth_token.clone();
-                let body = body.clone();
-                set.spawn(async move {
-                    let start = std::time::Instant::now();
-                    let body = match crate::http_timing::tracked_json_body("node1 send: ", start, &body) {
-                        Ok(body) => body,
-                        Err(e) => return (url, false, format!("serde_json error: {e}")),
-                    };
-                    let res = client
-                        .post(&url)
-                        .header("Content-Type", "application/json")
-                        .header("api-key", key.as_str())
-                        .body(body)
-                        .send()
-                        .await;
-                    match res {
-                        Ok(resp) => {
-                            let status = resp.status();
-                            let text = resp.text().await.unwrap_or_default();
-                            (url, status.is_success(), format!("HTTP {status} {text}"))
-                        }
-                        Err(e) => (url, false, format!("send error: {e}")),
+        // HTTP V2 原始二进制：POST <endpoint>/v2，body 直接是 wire 字节，
+        // 不做 base64、也不包 JSON-RPC。
+        let tx_bytes = crate::platform_clients::serialize_transaction_wire(tx)?;
+        // 同一份 wire bytes 并发打到所有入口（同签名）。
+        let mut set = tokio::task::JoinSet::new();
+        for endpoint in &self.endpoints {
+            let client = self.http_client.clone();
+            let url = Self::v2_url_for(endpoint);
+            let key = self.auth_token.clone();
+            let body = tx_bytes.clone();
+            set.spawn(async move {
+                let start = std::time::Instant::now();
+                let res = client
+                    .post(&url)
+                    .header("api-key", key.as_str())
+                    .header("Content-Type", "application/octet-stream")
+                    .body(crate::http_timing::tracked_body("node1 send: ", start, body))
+                    .send()
+                    .await;
+                match res {
+                    Ok(resp) => {
+                        let status = resp.status();
+                        let text = resp.text().await.unwrap_or_default();
+                        (url, status.is_success(), format!("HTTP {status} {text}"))
                     }
-                });
-            }
-
-            let mut ok = 0usize;
-            let mut errors: Vec<String> = Vec::new();
-            while let Some(joined) = set.join_next().await {
-                match joined {
-                    Ok((label, success, detail)) => {
-                        if success {
-                            ok += 1;
-                            info!("node1: {label} ok: {detail}");
-                        } else {
-                            log::warn!("[node1] {label} failed: {detail}");
-                            errors.push(format!("{label}: {detail}"));
-                        }
-                    }
-                    Err(e) => errors.push(format!("task join error: {e}")),
+                    Err(e) => (url, false, format!("send error: {e}")),
                 }
-            }
-
-            if ok == 0 {
-                return Err(format!(
-                    "all {} node1 endpoint(s) failed: {}",
-                    self.endpoints.len(),
-                    errors.join(" | ")
-                ));
-            }
-            Ok(())
+            });
         }
+
+        let mut ok = 0usize;
+        let mut errors: Vec<String> = Vec::new();
+        while let Some(joined) = set.join_next().await {
+            match joined {
+                Ok((label, success, detail)) => {
+                    if success {
+                        ok += 1;
+                        info!("node1: {label} ok: {detail}");
+                    } else {
+                        log::warn!("[node1] {label} failed: {detail}");
+                        errors.push(format!("{label}: {detail}"));
+                    }
+                }
+                Err(e) => errors.push(format!("task join error: {e}")),
+            }
+        }
+
+        if ok == 0 {
+            return Err(format!(
+                "all {} node1 endpoint(s) failed: {}",
+                self.endpoints.len(),
+                errors.join(" | ")
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -285,6 +278,19 @@ impl crate::platform_clients::BuildTx for NodeOne {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// HTTP V2 二进制端点：在基础 endpoint 后拼 `/v2`。
+    #[test]
+    fn v2_url_appends_path_once() {
+        assert_eq!(NodeOne::v2_url_for("http://fra.node1.me"), "http://fra.node1.me/v2");
+        assert_eq!(NodeOne::v2_url_for("https://fra.node1.me/"), "https://fra.node1.me/v2");
+        for r in Region::ALL {
+            let endpoint = NodeOne::endpoint_for(*r);
+            let url = NodeOne::v2_url_for(endpoint);
+            assert!(url.ends_with("/v2"), "{url}");
+            assert_eq!(url.matches("/v2").count(), 1, "{url}");
+        }
+    }
 
     /// 官方 8 个机房都在 host 表里，且覆盖 `endpoint_for` 的所有返回值。
     #[test]

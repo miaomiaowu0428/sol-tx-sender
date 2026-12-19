@@ -4,11 +4,23 @@
 
 | 发送器 | 代码 | 协议 / 端点 |
 | --- | --- | --- |
-| HTTP | `src/platform_clients/nodeone.rs` | JSON-RPC `sendTransaction`，`https://<region>.node1.me` |
+| HTTP | `src/platform_clients/nodeone.rs` | HTTP V2 原始二进制，`POST <region>.node1.me/v2`（body = wire 字节） |
 | QUIC | `src/platform_clients/nodeone_quic.rs` | UUID 认证 + 双向 stream，`<region>.node1.me:16666` |
 
 来源（2026-10 同步）：Node1 官方《QUIC API》文档。
 （`NODEONE_KEY` 用注册后拿到的 **Account UUID**；HTTP 与 QUIC 共用同一个 key。）
+
+## HTTP V2 原始二进制
+
+官方 HTTP V2 端点直接接收 Solana wire 字节，省掉 base64 与 JSON 包装：
+
+- 请求：`POST <endpoint>/v2`，header `api-key: <Account UUID>`
+- body：`serialize_transaction_wire(&tx)` 的原始字节
+  （官方示例写 `bincode::serialize`；Legacy/V0 下等价，V1 下必须用 wincode，
+  理由见下文「序列化」）
+- 响应：2xx 即视为已提交；错误文本原样记录
+
+`NodeOne::v2_url_for` 负责拼接 `/v2`，多入口扇出仍并发发送同一份字节。
 
 ## 端点
 
@@ -95,7 +107,7 @@ nodeone_quic = []
 
 ## Tip
 
-- 单笔最低 tip：`100_000` lamports（与 HTTP 通道一致，见
+- 单笔最低 tip：`100_000` lamports（0.0001 SOL，与 HTTP 通道一致，见
   `NodeOneQuic::MIN_TIP_AMOUNT_TX`）。
 - 24 个官方 tip 账户随机选取（`NODEONE_TIP_ACCOUNTS`），与 HTTP 通道共用。
 
@@ -125,12 +137,11 @@ nodeone_quic = []
 | --- | --- | --- |
 | `NODEONE_SCHEME` | **`http`** | 官网两种都提供；`http` 少一次 TLS 往返。设 `https` 可切回 |
 
-### ⚠️ 最低 tip 待确认（重要）
+### 最低 tip
 
-官网原文：**"include a tip of at least 0.001 SOL"**（= 1,000,000 lamports）。
+本仓库 `NodeOne::MIN_TIP_AMOUNT_TX` / `NodeOneQuic::MIN_TIP_AMOUNT_TX` 为
+**100_000 lamports（0.0001 SOL）**。
 
-而本仓库 `NodeOne::MIN_TIP_AMOUNT_TX` 目前是 **100_000**（0.0001 SOL），**比官方
-最低要求低 10 倍**。如果调用方没有显式给足 tip，`opt_tip` 只会保到
-`100_000 × 1.02 = 102_000`，低于官方门槛 → 交易很可能不被处理。
-
-在确认前请**显式传够 tip**（≥ 1,000,000），或把常量改成 `1_000_000`。
+实测某个测试 key 的 HTTP V2 返回 `HTTP 607 ... Please add a minimum tip of
+1000000 lamports`，说明最低 tip 门槛与 key/套餐有关；内部 key 按 0.0001 SOL 使用。
+遇到 607 时按响应里的提示调整 tip。
