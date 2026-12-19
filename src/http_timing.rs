@@ -56,19 +56,32 @@ pub fn report_send_ms(ms: u64) {
 }
 
 /// 包住单块请求 body，在最后一帧被 poll 时打印一次发送耗时。
+///
+/// 回调在 body 创建时就从当前 task-local 取出并**随 body 一起移动**：真正
+/// poll body 的是 hyper 的连接后台任务，不是调用 `send()` 的那个 future。
+/// task-local 不跨 `tokio::spawn`，如果等到 poll 时再读，HTTP 平台会全部
+/// 静默退化成 fallback。
 pub struct TimedBody {
     inner: Full<Bytes>,
     label: &'static str,
     start: Instant,
+    hook: Option<SendTimingHook>,
     logged: bool,
 }
 
 impl TimedBody {
+    /// 不带发送计时回调（测试/兼容）。
     pub fn new(label: &'static str, start: Instant, bytes: impl Into<Bytes>) -> Self {
+        Self::new_with_hook(label, start, bytes, None)
+    }
+
+    /// 创建 body，并把发送计时回调固定在 body 上。
+    pub fn new_with_hook(label: &'static str, start: Instant, bytes: impl Into<Bytes>, hook: Option<SendTimingHook>) -> Self {
         Self {
             inner: Full::new(bytes.into()),
             label,
             start,
+            hook,
             logged: false,
         }
     }
@@ -79,7 +92,9 @@ impl TimedBody {
         }
         self.logged = true;
         let elapsed = self.start.elapsed();
-        report_send_elapsed(elapsed);
+        if let Some(hook) = &self.hook {
+            hook(elapsed);
+        }
         log::info!("[timeit] {} cost {:?}", self.label, elapsed);
     }
 }
@@ -88,10 +103,7 @@ impl Body for TimedBody {
     type Data = Bytes;
     type Error = std::convert::Infallible;
 
-    fn poll_frame(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-    ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+    fn poll_frame(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
         let this = self.get_mut();
         let poll = Pin::new(&mut this.inner).poll_frame(cx);
 
@@ -116,18 +128,18 @@ impl Body for TimedBody {
 }
 
 /// 用 [`TimedBody`] 包装原始字节，交给 reqwest 作为请求 body。
+///
+/// 必须在 `with_send_timing_hook` 的 future 内创建 body，才能捕获到回调；
+/// 之后 hyper 在哪个后台任务 poll body 都不影响打点。
 pub fn tracked_body(label: &'static str, start: Instant, bytes: impl Into<Bytes>) -> reqwest::Body {
-    reqwest::Body::wrap(TimedBody::new(label, start, bytes))
+    let hook = current_send_timing_hook();
+    reqwest::Body::wrap(TimedBody::new_with_hook(label, start, bytes, hook))
 }
 
 /// 序列化为 JSON 后用 [`TimedBody`] 包装，交给 reqwest 作为请求 body。
 ///
 /// 序列化在计时范围内；序列化失败返回可直接用 `?` 转成 `String` 的错误。
-pub fn tracked_json_body<T: serde::Serialize>(
-    label: &'static str,
-    start: Instant,
-    value: &T,
-) -> Result<reqwest::Body, String> {
+pub fn tracked_json_body<T: serde::Serialize>(label: &'static str, start: Instant, value: &T) -> Result<reqwest::Body, String> {
     let bytes = serde_json::to_vec(value).map_err(|e| format!("serialize request body for {label}: {e}"))?;
     Ok(tracked_body(label, start, bytes))
 }
@@ -142,6 +154,42 @@ mod tests {
         let body = TimedBody::new("test", Instant::now(), b"hello".to_vec());
         assert!(!body.is_end_stream());
         assert_eq!(body.size_hint().exact(), Some(5));
+    }
+
+    /// 真实 reqwest 请求：hyper 在后台连接任务里 poll body，回调仍必须触发。
+    #[tokio::test]
+    async fn hook_fires_for_real_reqwest_request() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = socket.read(&mut buf).await;
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                .await
+                .unwrap();
+        });
+
+        let fired = Arc::new(AtomicBool::new(false));
+        let fired_hook = fired.clone();
+        let hook: SendTimingHook = Arc::new(move |_| fired_hook.store(true, Ordering::SeqCst));
+        let client = reqwest::Client::new();
+        let url = format!("http://{addr}/");
+
+        let text = with_send_timing_hook(Some(hook), async move {
+            let body = tracked_body("test reqwest send", Instant::now(), b"hello".to_vec());
+            client.post(url).body(body).send().await.unwrap().text().await.unwrap()
+        })
+        .await;
+
+        assert_eq!(text, "ok");
+        assert!(fired.load(Ordering::SeqCst), "真实 HTTP 请求的 body 打点必须触发");
+        server.await.unwrap();
     }
 
     #[tokio::test]

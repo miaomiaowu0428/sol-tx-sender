@@ -412,14 +412,19 @@ impl crate::platform_clients::SendTx for Astralane {
                 let label = endpoint.clone();
                 let hook = timing_hook.clone();
                 set.spawn(async move {
-                    let start = std::time::Instant::now();
-                    let send_fut = client
-                        .post(&url)
-                        .header("Content-Type", "application/json")
-                        .header("api-key", key.as_str())
-                        .body(crate::http_timing::tracked_body("astralane send: ", start, body))
-                        .send();
-                    let res = crate::http_timing::with_send_timing_hook(hook, send_fut).await;
+                    // body 必须在 hook scope 内创建：TimedBody 会在创建时把回调
+                    // 固定在 body 上，随后 hyper 在自己的后台连接任务里 poll body。
+                    let res = crate::http_timing::with_send_timing_hook(hook, async move {
+                        let start = std::time::Instant::now();
+                        client
+                            .post(&url)
+                            .header("Content-Type", "application/json")
+                            .header("api-key", key.as_str())
+                            .body(crate::http_timing::tracked_body("astralane send: ", start, body))
+                            .send()
+                            .await
+                    })
+                    .await;
                     match res {
                         Ok(resp) => {
                             let status = resp.status();
