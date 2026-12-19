@@ -811,7 +811,7 @@ pub trait BuildV0Tx {
         log_time!("build transaction", {
             let hash = *nonce.hash();
             let payer = signer.pubkey();
-            let mut instructions = Vec::new();
+            let mut instructions = Vec::with_capacity(ixs.len() + 5);
 
             // nonce advance 指令
             if let HashParam::NonceAccount { account, authority, .. } = nonce {
@@ -905,7 +905,7 @@ pub trait BuildV0Tx {
         log_time!("build multisig transaction", {
             let hash = *nonce.hash();
             let payer = signers[0].pubkey();
-            let mut instructions = Vec::new();
+            let mut instructions = Vec::with_capacity(ixs.len() + 5);
 
             if let HashParam::NonceAccount { account, authority, .. } = nonce {
                 instructions.push(advance_nonce_account(account, authority));
@@ -1029,7 +1029,7 @@ pub trait BuildV1Tx {
             let hash = *nonce.hash();
             let payer = signer.pubkey();
             let t_ix = std::time::Instant::now();
-            let mut instructions = Vec::new();
+            let mut instructions = Vec::with_capacity(ixs.len() + 5);
 
             // nonce advance 仍是普通指令（V1 只把 compute budget 搬进了 config）。
             if let HashParam::NonceAccount { account, authority, .. } = nonce {
@@ -1145,7 +1145,7 @@ pub trait BuildV1Tx {
             }
             let hash = *nonce.hash();
             let payer = signers[0].pubkey();
-            let mut instructions = Vec::new();
+            let mut instructions = Vec::with_capacity(ixs.len() + 5);
 
             if let HashParam::NonceAccount { account, authority, .. } = nonce {
                 instructions.push(advance_nonce_account(account, authority));
@@ -1514,7 +1514,7 @@ impl BundleBuilder {
 
         let hash = *nonce.hash();
         let payer = signers.first().map(|k| k.pubkey()).unwrap_or_default();
-        let mut instructions = Vec::new();
+        let mut instructions = Vec::with_capacity(ixs.len() + 5);
 
         // nonce advance
         if let HashParam::NonceAccount { account, authority, .. } = nonce {
@@ -1671,7 +1671,7 @@ impl BundleBuilderV1 {
 
         let hash = *nonce.hash();
         let payer = signers.first().map(|k| k.pubkey()).unwrap_or_default();
-        let mut instructions = Vec::new();
+        let mut instructions = Vec::with_capacity(ixs.len() + 5);
 
         // nonce advance —— 仍是普通指令（V1 只把 compute budget 搬进了 config）
         if let HashParam::NonceAccount { account, authority, .. } = nonce {
