@@ -10,6 +10,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+use crate::http_timing::{SendTimingSource, report_send_timing};
+
 pub struct SendTimer {
     label: &'static str,
     start: Instant,
@@ -25,12 +27,40 @@ impl SendTimer {
         }
     }
 
-    /// 标记“发送已经交给传输层”，并输出一次 `[timeit]` 日志。
+    /// 标记“发送已经交给传输层”，上报发送耗时并输出一次 `[timeit]` 日志。
     pub fn mark_sent(&self) {
         if self.logged.swap(true, Ordering::AcqRel) {
             return;
         }
-        let ms = self.start.elapsed().as_secs_f64() * 1000.0;
-        log::info!("[timeit] {} cost {:.3} ms", self.label, ms);
+        let elapsed = self.start.elapsed();
+        report_send_timing(elapsed, SendTimingSource::Transport);
+        log::info!("[timeit] {} cost {:?}", self.label, elapsed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::http_timing::{SendTimingHook, with_send_timing_hook};
+    use std::sync::{Arc, Mutex};
+
+    #[tokio::test]
+    async fn mark_sent_reports_transport_source_once() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let seen_hook = seen.clone();
+        let hook: SendTimingHook = Arc::new(move |elapsed, source| {
+            seen_hook.lock().unwrap().push((elapsed, source));
+        });
+
+        let timer = SendTimer::start("test");
+        with_send_timing_hook(Some(hook), async {
+            timer.mark_sent();
+            timer.mark_sent();
+        })
+        .await;
+
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1, "mark_sent 必须幂等");
+        assert_eq!(seen[0].1, SendTimingSource::Transport);
     }
 }

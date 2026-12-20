@@ -20,8 +20,19 @@ use bytes::Bytes;
 use http_body::{Body, Frame, SizeHint};
 use http_body_util::Full;
 
-/// 发送耗时回调：直接传原始 `Duration`，不做毫秒截断。
-pub type SendTimingHook = Arc<dyn Fn(Duration) + Send + Sync>;
+/// 发送耗时打点的来源。
+///
+/// 两种来源都只统计“本侧已经把请求/字节交给传输层”的时间，不包含等待对端响应。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SendTimingSource {
+    /// HTTP 请求 body 最后一帧被 hyper 取走。
+    HttpBody,
+    /// QUIC 等通道：字节 + FIN 已交给传输层（见 `SendTimer::mark_sent`）。
+    Transport,
+}
+
+/// 发送耗时回调：直接传原始 `Duration` 和打点来源，不做毫秒截断。
+pub type SendTimingHook = Arc<dyn Fn(Duration, SendTimingSource) + Send + Sync>;
 
 tokio::task_local! {
     static CURRENT_SEND_TIMING_HOOK: Option<SendTimingHook>;
@@ -42,12 +53,17 @@ pub fn current_send_timing_hook() -> Option<SendTimingHook> {
 }
 
 /// 把一次发送耗时上报给当前 task-local 回调（没有回调就是空操作）。
-pub fn report_send_elapsed(elapsed: Duration) {
+pub fn report_send_timing(elapsed: Duration, source: SendTimingSource) {
     let _ = CURRENT_SEND_TIMING_HOOK.try_with(|hook| {
         if let Some(hook) = hook {
-            hook(elapsed);
+            hook(elapsed, source);
         }
     });
+}
+
+/// 兼容旧调用：按 HTTP body 打点上报。
+pub fn report_send_elapsed(elapsed: Duration) {
+    report_send_timing(elapsed, SendTimingSource::HttpBody);
 }
 
 /// 兼容旧名字：毫秒整数会先转成 `Duration`，仅测试/旧代码用。
@@ -93,7 +109,7 @@ impl TimedBody {
         self.logged = true;
         let elapsed = self.start.elapsed();
         if let Some(hook) = &self.hook {
-            hook(elapsed);
+            hook(elapsed, SendTimingSource::HttpBody);
         }
         log::info!("[timeit] {} cost {:?}", self.label, elapsed);
     }
@@ -177,7 +193,7 @@ mod tests {
 
         let fired = Arc::new(AtomicBool::new(false));
         let fired_hook = fired.clone();
-        let hook: SendTimingHook = Arc::new(move |_| fired_hook.store(true, Ordering::SeqCst));
+        let hook: SendTimingHook = Arc::new(move |_, _| fired_hook.store(true, Ordering::SeqCst));
         let client = reqwest::Client::new();
         let url = format!("http://{addr}/");
 
