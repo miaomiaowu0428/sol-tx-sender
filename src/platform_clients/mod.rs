@@ -37,6 +37,7 @@ pub mod nodeone_quic;
 pub mod stellium;
 pub mod syncro;
 pub mod temporal;
+pub mod titan;
 pub mod zeroslot;
 
 /// 通用「同城多机器」扇出解析。
@@ -190,6 +191,7 @@ pub enum PlatformName {
     Stellium,
     EverStake,
     Syncro,
+    Titan,
 }
 
 /// 平台枚举的字符串展示实现
@@ -211,6 +213,7 @@ impl std::fmt::Display for PlatformName {
             PlatformName::Stellium => "Stellium",
             PlatformName::EverStake => "EverStake",
             PlatformName::Syncro => "Syncro",
+            PlatformName::Titan => "Titan",
         };
         write!(f, "{}", name)
     }
@@ -981,6 +984,7 @@ impl BuildV0Tx for stellium::Stellium {}
 impl BuildV0Tx for ever_stake::EverStake {}
 impl BuildV0Tx for ever_stake_quic::EverStakeQuic {}
 impl BuildV0Tx for syncro::Syncro {}
+impl BuildV0Tx for titan::Titan {}
 
 /// V1 交易组装（SIMD-0385 / SIMD-0296）。
 ///
@@ -1301,6 +1305,7 @@ impl BuildV1Tx for stellium::Stellium {}
 impl BuildV1Tx for ever_stake::EverStake {}
 impl BuildV1Tx for ever_stake_quic::EverStakeQuic {}
 impl BuildV1Tx for syncro::Syncro {}
+impl BuildV1Tx for titan::Titan {}
 
 #[test]
 fn test_region() {
